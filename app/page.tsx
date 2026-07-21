@@ -76,6 +76,7 @@ export default function Home() {
   const [search, setSearch] = useState("");
   const [isPlaying, setIsPlaying] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [showInfo, setShowInfo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tooltip, setTooltip] = useState<{
@@ -193,19 +194,8 @@ export default function Home() {
           <span>Chronicle Atlas</span>
         </a>
         <div className="era-label"><span /> FIRST MILLENNIUM · 0—1000 CE</div>
-        <a className="method-link" href="#method">About the data ↗</a>
+        <button className="method-link" onClick={() => setShowInfo(true)}>About & data</button>
       </header>
-
-      <section className="hero-copy">
-        <div>
-          <p className="eyebrow">A LIVING ATLAS OF HUMAN HISTORY</p>
-          <h1>Watch civilizations<br /><em>shape the world.</em></h1>
-        </div>
-        <p className="intro">
-          Move through the first millennium. Select any recorded polity or cultural
-          region to trace when it appears in the historical snapshots.
-        </p>
-      </section>
 
       <section className="atlas-grid" id="map">
         <div className="map-panel">
@@ -315,20 +305,29 @@ export default function Home() {
         </aside>
       </section>
 
-      <section className="method" id="method">
-        <div><span>01</span><h2>What this map means</h2></div>
-        <p>
-          This first version uses century-scale political and cultural boundary snapshots.
-          The chosen year updates status immediately; the colored geometry uses the latest
-          available snapshot at or before that year. Ancient borders overlap, shift, and are
-          often debated, so the shapes should be read as orientation—not surveyed frontiers.
-        </p>
-        <p>
-          Source: <a href="https://github.com/aourednik/historical-basemaps" target="_blank" rel="noreferrer">Historical Basemaps by André Ourednik</a>,
-          licensed GPL-3.0. Coverage includes named states, kingdoms, empires, archaeological
-          cultures, and regional peoples represented by the source.
-        </p>
-      </section>
+      {showInfo && (
+        <div className="info-backdrop" onMouseDown={() => setShowInfo(false)}>
+          <aside className="info-drawer" role="dialog" aria-modal="true" aria-labelledby="info-title" onMouseDown={(event) => event.stopPropagation()}>
+            <button className="drawer-close" onClick={() => setShowInfo(false)} aria-label="Close information">×</button>
+            <p className="eyebrow">DOCUMENTATION</p>
+            <h2 id="info-title">About this atlas</h2>
+            <p className="drawer-lead">A living view of recorded civilizations and cultural regions across the first millennium.</p>
+            <div className="info-section">
+              <span>01</span>
+              <div><h3>How to read the map</h3><p>Choose any year from 0–1000 CE. Status updates immediately, while the colored geometry uses the latest available century snapshot at or before that year. Click a region or use search to inspect a civilization.</p></div>
+            </div>
+            <div className="info-section">
+              <span>02</span>
+              <div><h3>A note on certainty</h3><p>Ancient borders overlap, shift, and are often debated. These shapes are historical orientation, not surveyed frontiers. Boundary confidence shown in the inspector comes from the source data.</p></div>
+            </div>
+            <div className="info-section">
+              <span>03</span>
+              <div><h3>Source and license</h3><p><a href="https://github.com/aourednik/historical-basemaps" target="_blank" rel="noreferrer">Historical Basemaps by André Ourednik ↗</a>, licensed GPL-3.0. Coverage includes named states, kingdoms, empires, archaeological cultures, and regional peoples represented by the source.</p></div>
+            </div>
+            <p className="drawer-footnote">The 0 CE view uses the source’s 1 BCE snapshot because the historical calendar has no year zero.</p>
+          </aside>
+        </div>
+      )}
     </main>
   );
 }
