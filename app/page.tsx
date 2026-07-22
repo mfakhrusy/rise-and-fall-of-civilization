@@ -14,6 +14,23 @@ type HistoryIndex = {
   civilizations: Record<string, number[]>;
 };
 
+type CivilizationBrief = {
+  status: "reference-overview" | "unavailable";
+  title?: string;
+  description?: string | null;
+  brief?: string;
+  reviewedAt?: string | null;
+  message?: string;
+  sources: Array<{
+    title: string;
+    publisher: string;
+    url: string;
+    note: string;
+  }>;
+};
+
+type MapView = { x: number; y: number; width: number; height: number };
+
 const SNAPSHOTS = Array.from({ length: 11 }, (_, index) => index * 100);
 const MAP_WIDTH = 1200;
 const MAP_HEIGHT = 560;
@@ -34,6 +51,80 @@ const FEATURE_COLORS = [
   "#d4a373",
   "#e9c46a",
 ];
+
+const REFERENCE_TITLES: Record<string, string> = {
+  Han: "Han dynasty",
+  "Eastern Roman Empire": "Byzantine Empire",
+  "Empire of Ghana": "Ghana Empire",
+  Ghana: "Ghana Empire",
+  "Imperial Japan (Fujiwara)": "Heian period",
+  Yamato: "Yamato period",
+  "Toba Wei": "Northern Wei",
+  Ruanruan: "Rouran Khaganate",
+  Koguryo: "Goguryeo",
+  Paekche: "Baekje",
+  "Teotihuacàn": "Teotihuacan",
+  "Monte Albàn": "Monte Albán",
+  "Huari Empire": "Wari Empire",
+  "Tiahuanaco Empire": "Tiwanaku Empire",
+  "Chimú Empire": "Chimor",
+  "Buyid Emirate": "Buyid dynasty",
+  "Buwayhid Emirates": "Buyid dynasty",
+  "Dutchy of Benevento": "Duchy of Benevento",
+  Burgandy: "Kingdom of Burgundy",
+  Basks: "Basques",
+  Turingians: "Thuringii",
+  Sveves: "Suebi",
+  Burgunds: "Burgundians",
+  Xixia: "Western Xia",
+  "Expansionist Kingdom of Merina": "Merina Kingdom",
+  Mascat: "Muscat",
+};
+
+async function fetchWikipediaBrief(name: string, signal: AbortSignal): Promise<CivilizationBrief> {
+  const title = REFERENCE_TITLES[name] ?? name;
+  const query = new URLSearchParams({
+    origin: "*",
+    action: "query",
+    prop: "extracts|info|revisions",
+    exintro: "1",
+    explaintext: "1",
+    inprop: "url",
+    rvlimit: "1",
+    rvprop: "ids|timestamp",
+    redirects: "1",
+    format: "json",
+    formatversion: "2",
+    titles: title,
+  });
+  const response = await fetch(`https://en.wikipedia.org/w/api.php?${query}`, { signal });
+  if (!response.ok) throw new Error("Reference request failed");
+  const data = (await response.json()) as {
+    query?: { pages?: Array<{
+      missing?: boolean;
+      title?: string;
+      extract?: string;
+      fullurl?: string;
+      revisions?: Array<{ revid?: number; timestamp?: string }>;
+    }> };
+  };
+  const page = data.query?.pages?.[0];
+  if (!page?.extract || !page.title || !page.fullurl || page.missing) {
+    return { status: "unavailable", message: "No sufficiently specific reference overview was found for this dataset label.", sources: [] };
+  }
+  const revision = page.revisions?.[0];
+  return {
+    status: "reference-overview",
+    title: page.title,
+    brief: page.extract.split("\n")[0],
+    reviewedAt: revision?.timestamp ?? null,
+    sources: [
+      { title: `Wikipedia — ${page.title}`, publisher: "Wikimedia Foundation", url: page.fullurl, note: "Open the article to review its inline citations and full bibliography." },
+      { title: "Full citations and bibliography", publisher: "Wikipedia contributors", url: `${page.fullurl}#References`, note: "Direct link to the article's detailed source list when available." },
+      ...(revision?.revid ? [{ title: "Cited article revision", publisher: "Wikimedia Foundation", url: `${page.fullurl}?oldid=${revision.revid}`, note: "Permanent revision used for this overview." }] : []),
+    ],
+  };
+}
 
 const cleanName = (feature: HistoryFeature) => {
   const properties = feature.properties ?? {};
@@ -75,8 +166,11 @@ export default function Home() {
   const [selected, setSelected] = useState<string | null>("Roman Empire");
   const [search, setSearch] = useState("");
   const [isPlaying, setIsPlaying] = useState(false);
-  const [zoom, setZoom] = useState(1);
+  const [mapView, setMapView] = useState<MapView>({ x: 0, y: 0, width: MAP_WIDTH, height: MAP_HEIGHT });
+  const [isPanning, setIsPanning] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
+  const [brief, setBrief] = useState<CivilizationBrief | null>(null);
+  const [briefLoading, setBriefLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tooltip, setTooltip] = useState<{
@@ -85,7 +179,11 @@ export default function Home() {
     y: number;
   } | null>(null);
   const cache = useRef(new Map<number, HistoryCollection>());
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const panStart = useRef<{ clientX: number; clientY: number; view: MapView } | null>(null);
+  const didPan = useRef(false);
   const snapshot = snapshotFor(year);
+  const zoomLevel = MAP_WIDTH / mapView.width;
 
   useEffect(() => {
     fetch("/data/index.json")
@@ -139,6 +237,30 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, [isPlaying]);
 
+  useEffect(() => {
+    if (!selected) {
+      setBrief(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setBriefLoading(true);
+    setBrief(null);
+    fetch(`/api/civilization?name=${encodeURIComponent(selected)}`, { signal: controller.signal })
+      .then((response) => response.json())
+      .then(async (data: CivilizationBrief) => data.status === "unavailable" ? fetchWikipediaBrief(selected, controller.signal) : data)
+      .then((data: CivilizationBrief) => setBrief(data))
+      .catch((reason: Error) => {
+        if (reason.name !== "AbortError") {
+          setBrief({ status: "unavailable", message: "The research source is temporarily unavailable.", sources: [] });
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBriefLoading(false);
+      });
+    return () => controller.abort();
+  }, [selected]);
+
   const projection = useMemo(
     () =>
       geoNaturalEarth1().fitExtent(
@@ -186,6 +308,28 @@ export default function Home() {
     if (name) setSelected(name);
   }, []);
 
+  const zoomMap = useCallback((factor: number, clientX?: number, clientY?: number) => {
+    setMapView((current) => {
+      const nextWidth = Math.max(190, Math.min(MAP_WIDTH, current.width * factor));
+      const nextHeight = nextWidth * (MAP_HEIGHT / MAP_WIDTH);
+      const rect = svgRef.current?.getBoundingClientRect();
+      const anchorX = rect && clientX !== undefined
+        ? current.x + ((clientX - rect.left) / rect.width) * current.width
+        : current.x + current.width / 2;
+      const anchorY = rect && clientY !== undefined
+        ? current.y + ((clientY - rect.top) / rect.height) * current.height
+        : current.y + current.height / 2;
+      const widthRatio = nextWidth / current.width;
+      const x = Math.max(0, Math.min(MAP_WIDTH - nextWidth, anchorX - (anchorX - current.x) * widthRatio));
+      const y = Math.max(0, Math.min(MAP_HEIGHT - nextHeight, anchorY - (anchorY - current.y) * widthRatio));
+      return { x, y, width: nextWidth, height: nextHeight };
+    });
+  }, []);
+
+  const resetMapView = useCallback(() => {
+    setMapView({ x: 0, y: 0, width: MAP_WIDTH, height: MAP_HEIGHT });
+  }, []);
+
   return (
     <main className="atlas-shell">
       <header className="topbar">
@@ -206,8 +350,10 @@ export default function Home() {
             </div>
             <div className="snapshot-pill">Map snapshot · {snapshot === 0 ? "1 BCE" : `${snapshot} CE`}</div>
             <div className="zoom-controls" aria-label="Map zoom controls">
-              <button onClick={() => setZoom((value) => Math.min(2.25, value + 0.25))} aria-label="Zoom in">＋</button>
-              <button onClick={() => setZoom((value) => Math.max(1, value - 0.25))} aria-label="Zoom out">−</button>
+              <span>{zoomLevel.toFixed(1)}×</span>
+              <button onClick={() => zoomMap(0.68)} aria-label="Zoom in">＋</button>
+              <button onClick={() => zoomMap(1.47)} aria-label="Zoom out">−</button>
+              <button onClick={resetMapView} aria-label="Reset map view">↺</button>
             </div>
           </div>
 
@@ -215,10 +361,42 @@ export default function Home() {
             {loading && <div className="map-state">Drawing the {snapshot} CE world…</div>}
             {error && <div className="map-state error">{error}</div>}
             <svg
-              viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+              ref={svgRef}
+              viewBox={`${mapView.x} ${mapView.y} ${mapView.width} ${mapView.height}`}
               role="img"
+              className={isPanning ? "is-panning" : ""}
               aria-label={`World civilizations represented by the ${snapshot} CE historical snapshot`}
               onMouseLeave={() => setTooltip(null)}
+              onWheel={(event) => {
+                event.preventDefault();
+                zoomMap(event.deltaY < 0 ? 0.78 : 1.28, event.clientX, event.clientY);
+              }}
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                svgRef.current?.setPointerCapture(event.pointerId);
+                panStart.current = { clientX: event.clientX, clientY: event.clientY, view: mapView };
+                didPan.current = false;
+                setIsPanning(true);
+              }}
+              onPointerMove={(event) => {
+                const start = panStart.current;
+                const rect = svgRef.current?.getBoundingClientRect();
+                if (!start || !rect || zoomLevel <= 1) return;
+                const deltaX = ((event.clientX - start.clientX) / rect.width) * start.view.width;
+                const deltaY = ((event.clientY - start.clientY) / rect.height) * start.view.height;
+                if (Math.abs(deltaX) + Math.abs(deltaY) > 2) didPan.current = true;
+                setMapView({
+                  ...start.view,
+                  x: Math.max(0, Math.min(MAP_WIDTH - start.view.width, start.view.x - deltaX)),
+                  y: Math.max(0, Math.min(MAP_HEIGHT - start.view.height, start.view.y - deltaY)),
+                });
+              }}
+              onPointerUp={(event) => {
+                svgRef.current?.releasePointerCapture(event.pointerId);
+                panStart.current = null;
+                setIsPanning(false);
+                window.setTimeout(() => { didPan.current = false; }, 0);
+              }}
             >
               <defs>
                 <filter id="soft-edge"><feGaussianBlur stdDeviation="0.35" /></filter>
@@ -228,7 +406,7 @@ export default function Home() {
                 </radialGradient>
               </defs>
               <rect width={MAP_WIDTH} height={MAP_HEIGHT} rx="22" fill="url(#ocean-glow)" />
-              <g className="map-content" style={{ transform: `scale(${zoom})`, transformOrigin: "center" }}>
+              <g className="map-content">
                 <path d={path({ type: "Sphere" }) ?? undefined} className="sphere" />
                 <path d={path(geoGraticule10()) ?? undefined} className="graticule" />
                 {collection?.features.map((feature, index) => {
@@ -245,7 +423,7 @@ export default function Home() {
                       className={`territory ${active ? "selected" : ""} ${name ? "named" : "unnamed"}`}
                       tabIndex={name ? 0 : -1}
                       aria-label={name ? `${label}, part of ${name}` : label}
-                      onClick={() => selectFeature(feature)}
+                      onClick={() => { if (!didPan.current) selectFeature(feature); }}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") selectFeature(feature);
                       }}
@@ -256,7 +434,7 @@ export default function Home() {
               </g>
             </svg>
             {tooltip && <div className="tooltip" style={{ left: tooltip.x + 14, top: tooltip.y + 14 }}>{tooltip.name}</div>}
-            <div className="map-legend"><i /> Boundaries are approximate <span>Click any colored region</span></div>
+            <div className="map-legend"><i /> Boundaries are approximate <span>Scroll to zoom · drag to pan · click to inspect</span></div>
           </div>
 
           <div className="timeline">
@@ -300,6 +478,29 @@ export default function Home() {
                 <div><dt>Boundary confidence</dt><dd>{precision ?? "—"}</dd></div>
                 <div><dt>Dataset appearances</dt><dd>{selectedYears.length ? selectedYears.map((value) => value === 0 ? "1 BCE" : value).join(" · ") : "No indexed snapshots"}</dd></div>
               </dl>
+              <section className="research-brief" aria-live="polite">
+                <div className="research-heading">
+                  <span>REFERENCE OVERVIEW</span>
+                  {brief?.status === "reference-overview" && <b>Source-backed</b>}
+                </div>
+                {briefLoading && <p className="brief-loading">Checking historical references…</p>}
+                {!briefLoading && brief?.brief && (
+                  <>
+                    {brief.title && brief.title !== selected && <p className="matched-title">Matched reference: {brief.title}</p>}
+                    <p className="brief-text">{brief.brief}</p>
+                    <div className="source-list">
+                      <span>SOURCES & PROVENANCE</span>
+                      {brief.sources.map((source) => (
+                        <a key={source.url} href={source.url} target="_blank" rel="noreferrer">
+                          <strong>{source.title} ↗</strong>
+                          <small>{source.publisher} · {source.note}</small>
+                        </a>
+                      ))}
+                    </div>
+                  </>
+                )}
+                {!briefLoading && brief?.status === "unavailable" && <p className="brief-unavailable">{brief.message}</p>}
+              </section>
             </div>
           )}
         </aside>
@@ -314,7 +515,7 @@ export default function Home() {
             <p className="drawer-lead">A living view of recorded civilizations and cultural regions across the first millennium.</p>
             <div className="info-section">
               <span>01</span>
-              <div><h3>How to read the map</h3><p>Choose any year from 0–1000 CE. Status updates immediately, while the colored geometry uses the latest available century snapshot at or before that year. Click a region or use search to inspect a civilization.</p></div>
+              <div><h3>How to read the map</h3><p>Choose any year from 0–1000 CE. Status updates immediately, while the colored geometry uses the latest available century snapshot at or before that year. Scroll or use +/− to zoom, drag to pan, then click a region to inspect it.</p></div>
             </div>
             <div className="info-section">
               <span>02</span>
@@ -323,6 +524,10 @@ export default function Home() {
             <div className="info-section">
               <span>03</span>
               <div><h3>Source and license</h3><p><a href="https://github.com/aourednik/historical-basemaps" target="_blank" rel="noreferrer">Historical Basemaps by André Ourednik ↗</a>, licensed GPL-3.0. Coverage includes named states, kingdoms, empires, archaeological cultures, and regional peoples represented by the source.</p></div>
+            </div>
+            <div className="info-section">
+              <span>04</span>
+              <div><h3>Research standard</h3><p>Civilization briefs are retrieved from Wikipedia as transparent reference overviews, never written as uncited generated prose. Every brief includes its article and revision history so you can inspect the inline citations, bibliography, and editorial provenance. Entries without a sufficiently specific match remain explicitly unavailable.</p></div>
             </div>
             <p className="drawer-footnote">The 0 CE view uses the source’s 1 BCE snapshot because the historical calendar has no year zero.</p>
           </aside>
