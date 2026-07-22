@@ -1,7 +1,7 @@
 "use client";
 
 import { geoEquirectangular, geoGraticule10, geoPath } from "d3-geo";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type HistoryFeature = GeoJSON.Feature<GeoJSON.Geometry, Record<string, unknown>>;
 type HistoryCollection = GeoJSON.FeatureCollection<
@@ -33,6 +33,10 @@ type MapView = { x: number; y: number; width: number; height: number };
 const SNAPSHOTS = Array.from({ length: 11 }, (_, index) => index * 100);
 const MAP_WIDTH = 1200;
 const MAP_HEIGHT = 560;
+const SIDEBAR_DEFAULT = 360;
+const SIDEBAR_MIN = 320;
+const SIDEBAR_MAX = 620;
+const MAP_MIN_SCREEN_WIDTH = 520;
 const FEATURE_COLORS = [
   "#ef8354",
   "#f6bd60",
@@ -185,6 +189,8 @@ export default function Home() {
   const [isPanning, setIsPanning] = useState(false);
   const [showTerrain, setShowTerrain] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [brief, setBrief] = useState<CivilizationBrief | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
@@ -200,6 +206,7 @@ export default function Home() {
   const panStart = useRef<{ clientX: number; clientY: number; view: MapView } | null>(null);
   const panFrame = useRef<number | null>(null);
   const pendingPanView = useRef<MapView | null>(null);
+  const sidebarResizeStart = useRef<{ clientX: number; width: number } | null>(null);
   const didPan = useRef(false);
   const snapshot = snapshotFor(year);
   const zoomLevel = MAP_WIDTH / mapView.width;
@@ -207,6 +214,21 @@ export default function Home() {
   useEffect(() => () => {
     if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
   }, []);
+
+  useEffect(() => {
+    const maximumWidth = () => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, window.innerWidth - MAP_MIN_SCREEN_WIDTH));
+    const storedWidth = Number(window.localStorage.getItem("chronicle-atlas-sidebar-width"));
+    if (Number.isFinite(storedWidth) && storedWidth >= SIDEBAR_MIN) {
+      setSidebarWidth(Math.min(storedWidth, maximumWidth()));
+    }
+    const keepMapVisible = () => setSidebarWidth((current) => Math.min(current, maximumWidth()));
+    window.addEventListener("resize", keepMapVisible);
+    return () => window.removeEventListener("resize", keepMapVisible);
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem("chronicle-atlas-sidebar-width", String(Math.round(sidebarWidth)));
+  }, [sidebarWidth]);
 
   useEffect(() => {
     fetch("/data/index.json")
@@ -433,6 +455,15 @@ export default function Home() {
     setMapView({ x: 0, y: 0, width: MAP_WIDTH, height: MAP_HEIGHT });
   }, []);
 
+  const constrainSidebarWidth = useCallback((width: number) => {
+    const maximum = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, window.innerWidth - MAP_MIN_SCREEN_WIDTH));
+    return Math.max(SIDEBAR_MIN, Math.min(maximum, width));
+  }, []);
+
+  const toggleSidebarWidth = useCallback(() => {
+    setSidebarWidth((current) => constrainSidebarWidth(current > 440 ? SIDEBAR_DEFAULT : 560));
+  }, [constrainSidebarWidth]);
+
   return (
     <main className="atlas-shell">
       <header className="topbar">
@@ -444,7 +475,11 @@ export default function Home() {
         <button className="method-link" onClick={() => setShowInfo(true)}>About & data</button>
       </header>
 
-      <section className="atlas-grid" id="map">
+      <section
+        className={`atlas-grid ${isResizingSidebar ? "is-resizing" : ""}`}
+        id="map"
+        style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
+      >
         <div className="map-panel">
           <div className="map-toolbar">
             <div>
@@ -591,10 +626,68 @@ export default function Home() {
           </div>
         </div>
 
+        <div
+          className="sidebar-resizer"
+          role="separator"
+          aria-label="Resize information sidebar"
+          aria-orientation="vertical"
+          aria-valuemin={SIDEBAR_MIN}
+          aria-valuemax={SIDEBAR_MAX}
+          aria-valuenow={Math.round(sidebarWidth)}
+          tabIndex={0}
+          title="Drag to resize · double-click to reset"
+          onDoubleClick={() => setSidebarWidth(constrainSidebarWidth(SIDEBAR_DEFAULT))}
+          onKeyDown={(event) => {
+            const step = event.shiftKey ? 64 : 24;
+            if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              setSidebarWidth((current) => constrainSidebarWidth(current + step));
+            } else if (event.key === "ArrowRight") {
+              event.preventDefault();
+              setSidebarWidth((current) => constrainSidebarWidth(current - step));
+            } else if (event.key === "Home") {
+              event.preventDefault();
+              setSidebarWidth(constrainSidebarWidth(SIDEBAR_DEFAULT));
+            } else if (event.key === "End") {
+              event.preventDefault();
+              setSidebarWidth(constrainSidebarWidth(SIDEBAR_MAX));
+            }
+          }}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            sidebarResizeStart.current = { clientX: event.clientX, width: sidebarWidth };
+            setIsResizingSidebar(true);
+          }}
+          onPointerMove={(event) => {
+            const start = sidebarResizeStart.current;
+            if (!start) return;
+            setSidebarWidth(constrainSidebarWidth(start.width - (event.clientX - start.clientX)));
+          }}
+          onPointerUp={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            }
+            sidebarResizeStart.current = null;
+            setIsResizingSidebar(false);
+          }}
+          onPointerCancel={() => {
+            sidebarResizeStart.current = null;
+            setIsResizingSidebar(false);
+          }}
+        >
+          <span />
+        </div>
+
         <aside className="inspector">
           <div className="inspector-head">
             <span className="tiny-label">CIVILIZATIONS IN SNAPSHOT</span>
-            <strong>{namedCivilizations.length}</strong>
+            <div className="inspector-head-actions">
+              <strong>{namedCivilizations.length}</strong>
+              <button onClick={toggleSidebarWidth} aria-label={sidebarWidth > 440 ? "Reset sidebar width" : "Expand sidebar"}>
+                {sidebarWidth > 440 ? "Reset" : "Widen"}
+              </button>
+            </div>
           </div>
           <label className="search-box">
             <span>⌕</span>
