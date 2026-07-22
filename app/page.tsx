@@ -39,6 +39,10 @@ const CITY_ZOOM_THRESHOLD = 1.5;
 const SIDEBAR_DEFAULT = 360;
 const SIDEBAR_MIN = 320;
 const SIDEBAR_MAX = 620;
+const DETAIL_DEFAULT = 420;
+const DETAIL_MIN = 180;
+const DETAIL_MAX = 700;
+const INSPECTOR_FIXED_SPACE = 250;
 const MAP_MIN_SCREEN_WIDTH = 520;
 const FEATURE_COLORS = [
   "#ef8354",
@@ -196,6 +200,8 @@ export default function Home() {
   const [selectedCity, setSelectedCity] = useState<HistoricalCity | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+  const [detailHeight, setDetailHeight] = useState(DETAIL_DEFAULT);
+  const [isResizingDetail, setIsResizingDetail] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [brief, setBrief] = useState<CivilizationBrief | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
@@ -212,6 +218,8 @@ export default function Home() {
   const panFrame = useRef<number | null>(null);
   const pendingPanView = useRef<MapView | null>(null);
   const sidebarResizeStart = useRef<{ clientX: number; width: number } | null>(null);
+  const detailResizeStart = useRef<{ clientY: number; height: number } | null>(null);
+  const inspectorRef = useRef<HTMLElement | null>(null);
   const didPan = useRef(false);
   const snapshot = snapshotFor(year);
   const zoomLevel = MAP_WIDTH / mapView.width;
@@ -241,6 +249,33 @@ export default function Home() {
   useEffect(() => {
     window.localStorage.setItem("chronicle-atlas-sidebar-width", String(Math.round(sidebarWidth)));
   }, [sidebarWidth]);
+
+  const constrainDetailHeight = useCallback((height: number) => {
+    const inspectorHeight = inspectorRef.current?.getBoundingClientRect().height ?? (DETAIL_MAX + INSPECTOR_FIXED_SPACE);
+    const maximum = Math.max(DETAIL_MIN, Math.min(DETAIL_MAX, inspectorHeight - INSPECTOR_FIXED_SPACE));
+    return Math.max(DETAIL_MIN, Math.min(maximum, height));
+  }, []);
+
+  useEffect(() => {
+    const storedHeight = Number(window.localStorage.getItem("chronicle-atlas-detail-height"));
+    const storedHeightFrame = window.requestAnimationFrame(() => {
+      if (Number.isFinite(storedHeight) && storedHeight >= DETAIL_MIN) {
+        setDetailHeight(constrainDetailHeight(storedHeight));
+      } else {
+        setDetailHeight(constrainDetailHeight(DETAIL_DEFAULT));
+      }
+    });
+    const keepDetailVisible = () => setDetailHeight((current) => constrainDetailHeight(current));
+    window.addEventListener("resize", keepDetailVisible);
+    return () => {
+      window.cancelAnimationFrame(storedHeightFrame);
+      window.removeEventListener("resize", keepDetailVisible);
+    };
+  }, [constrainDetailHeight]);
+
+  useEffect(() => {
+    window.localStorage.setItem("chronicle-atlas-detail-height", String(Math.round(detailHeight)));
+  }, [detailHeight]);
 
   useEffect(() => {
     fetch("/data/index.json")
@@ -759,7 +794,11 @@ export default function Home() {
           <span />
         </div>
 
-        <aside className="inspector">
+        <aside
+          ref={inspectorRef}
+          className={`inspector ${isResizingDetail ? "is-resizing-detail" : ""}`}
+          style={{ "--detail-height": `${detailHeight}px` } as CSSProperties}
+        >
           <div className="inspector-head">
             <span>Mapped civilizations</span>
             <div className="inspector-head-actions">
@@ -781,6 +820,60 @@ export default function Home() {
               </button>
             ))}
           </div>
+          {(activeSelectedCity || selected) && (
+            <div
+              className="detail-resizer"
+              role="separator"
+              aria-label="Resize selected details"
+              aria-orientation="horizontal"
+              aria-valuemin={DETAIL_MIN}
+              aria-valuemax={DETAIL_MAX}
+              aria-valuenow={Math.round(detailHeight)}
+              tabIndex={0}
+              title="Drag to resize selected details · double-click to reset"
+              onDoubleClick={() => setDetailHeight(constrainDetailHeight(DETAIL_DEFAULT))}
+              onKeyDown={(event) => {
+                const step = event.shiftKey ? 64 : 24;
+                if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setDetailHeight((current) => constrainDetailHeight(current + step));
+                } else if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setDetailHeight((current) => constrainDetailHeight(current - step));
+                } else if (event.key === "Home") {
+                  event.preventDefault();
+                  setDetailHeight(constrainDetailHeight(DETAIL_DEFAULT));
+                } else if (event.key === "End") {
+                  event.preventDefault();
+                  setDetailHeight(constrainDetailHeight(DETAIL_MAX));
+                }
+              }}
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                detailResizeStart.current = { clientY: event.clientY, height: detailHeight };
+                setIsResizingDetail(true);
+              }}
+              onPointerMove={(event) => {
+                const start = detailResizeStart.current;
+                if (!start) return;
+                setDetailHeight(constrainDetailHeight(start.height - (event.clientY - start.clientY)));
+              }}
+              onPointerUp={(event) => {
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  event.currentTarget.releasePointerCapture(event.pointerId);
+                }
+                detailResizeStart.current = null;
+                setIsResizingDetail(false);
+              }}
+              onPointerCancel={() => {
+                detailResizeStart.current = null;
+                setIsResizingDetail(false);
+              }}
+            >
+              <span />
+            </div>
+          )}
           {activeSelectedCity && (
             <div className="selection-card city-selection-card">
               <p className="tiny-label">SELECTED CITY</p>
