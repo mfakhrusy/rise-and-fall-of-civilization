@@ -80,72 +80,6 @@ const REFERENCE_TITLES: Record<string, string> = {
   Mascat: "Muscat",
 };
 
-async function fetchWikipediaBrief(name: string, signal: AbortSignal): Promise<CivilizationBrief> {
-  const title = REFERENCE_TITLES[name] ?? name;
-  const fetchPage = async (pageTitle: string) => {
-    const query = new URLSearchParams({
-      origin: "*",
-      action: "query",
-      prop: "extracts|info|revisions",
-      exintro: "1",
-      explaintext: "1",
-      inprop: "url",
-      rvlimit: "1",
-      rvprop: "ids|timestamp",
-      redirects: "1",
-      format: "json",
-      formatversion: "2",
-      titles: pageTitle,
-    });
-    const response = await fetch(`https://en.wikipedia.org/w/api.php?${query}`, { signal });
-    if (!response.ok) return null;
-    const data = (await response.json()) as {
-      query?: { pages?: Array<{
-        missing?: boolean;
-        title?: string;
-        extract?: string;
-        fullurl?: string;
-        revisions?: Array<{ revid?: number; timestamp?: string }>;
-      }> };
-    };
-    const page = data.query?.pages?.[0];
-    return page?.extract && page.title && page.fullurl && !page.missing ? page : null;
-  };
-
-  let page = await fetchPage(title);
-  if (!page) {
-    const searchQuery = new URLSearchParams({
-      origin: "*",
-      action: "query",
-      list: "search",
-      srsearch: `${title} history civilization`,
-      srnamespace: "0",
-      srlimit: "3",
-      format: "json",
-    });
-    const searchResponse = await fetch(`https://en.wikipedia.org/w/api.php?${searchQuery}`, { signal });
-    if (searchResponse.ok) {
-      const searchData = (await searchResponse.json()) as { query?: { search?: Array<{ title: string }> } };
-      const match = searchData.query?.search?.[0]?.title;
-      if (match) page = await fetchPage(match);
-    }
-  }
-
-  if (!page) throw new Error("No Wikipedia match");
-  const revision = page.revisions?.[0];
-  return {
-    status: "reference-overview",
-    title: page.title,
-    brief: page.extract.split("\n")[0],
-    reviewedAt: revision?.timestamp ?? null,
-    sources: [
-      { title: `Wikipedia — ${page.title}`, publisher: "Wikimedia Foundation", url: page.fullurl, note: "Open the article to review its inline citations and full bibliography." },
-      { title: "Full citations and bibliography", publisher: "Wikipedia contributors", url: `${page.fullurl}#References`, note: "Direct link to the article's detailed source list when available." },
-      ...(revision?.revid ? [{ title: "Cited article revision", publisher: "Wikimedia Foundation", url: `${page.fullurl}?oldid=${revision.revid}`, note: "Permanent revision used for this overview." }] : []),
-    ],
-  };
-}
-
 async function fetchWikidataBrief(name: string, signal: AbortSignal): Promise<CivilizationBrief> {
   const query = new URLSearchParams({
     origin: "*",
@@ -333,13 +267,9 @@ export default function Home() {
       .then(async (data: CivilizationBrief) => {
         if (data.status === "reference-overview" || selected === "Unrecorded region") return data;
         try {
-          return await fetchWikipediaBrief(selected, controller.signal);
+          return await fetchWikidataBrief(selected, controller.signal);
         } catch {
-          try {
-            return await fetchWikidataBrief(selected, controller.signal);
-          } catch {
-            return data.status === "dataset-record" ? data : serverFallback;
-          }
+          return data.status === "dataset-record" ? data : serverFallback;
         }
       })
       .then((data: CivilizationBrief) => setBrief(data))
@@ -665,7 +595,7 @@ export default function Home() {
             </div>
             <div className="info-section">
               <span>04</span>
-              <div><h3>Research standard</h3><p>The app tries an exact Wikipedia match, corrected historical names, Wikipedia search, and Wikidata before falling back to the exact Historical Basemaps record. Every selection therefore retains a visible source trail. Interpretive boundary explanations are clearly labeled as inference and are never presented as feature-specific proof.</p></div>
+              <div><h3>Research standard</h3><p>The app tries an exact Wikipedia match, corrected historical names, Wikipedia search, and Wikidata before falling back to the exact Historical Basemaps record. For Wikipedia overviews it resolves individual inline citations to their linked article, book, DOI, or archive; it never substitutes the article’s general References section. Sources from the lead or infobox that are not attached to the displayed paragraph are labeled as such. Interpretive boundary explanations remain clearly marked as inference.</p></div>
             </div>
             <div className="info-section">
               <span>05</span>

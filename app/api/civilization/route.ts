@@ -37,9 +37,17 @@ type WikiPage = {
   revisions?: Array<{ revid?: number; timestamp?: string }>;
 };
 
+type CitationSource = {
+  title: string;
+  publisher: string;
+  url: string;
+  note: string;
+};
+
 const requestHeaders = {
   Accept: "application/json",
-  "Api-User-Agent": "ChronicleAtlas/1.0 (historical research interface)",
+  "User-Agent": "ChronicleAtlas/1.0 (https://chronicle-atlas-first-millennium.mfakhrusy3.chatgpt.site)",
+  "Api-User-Agent": "ChronicleAtlas/1.0 (https://chronicle-atlas-first-millennium.mfakhrusy3.chatgpt.site)",
 };
 
 async function fetchSummary(title: string) {
@@ -83,6 +91,148 @@ async function searchTitle(name: string) {
     query?: { search?: Array<{ title: string }> };
   };
   return data.query?.search?.[0]?.title ?? null;
+}
+
+const decodeHtml = (value: string) =>
+  value
+    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([\da-f]+);/gi, (_, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+
+const plainText = (html: string) =>
+  decodeHtml(
+    html
+      .replace(/<span class="mw-cite-backlink"[\s\S]*?<\/span>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " "),
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+
+const absoluteCitationUrl = (href: string) => {
+  const decoded = decodeHtml(href);
+  if (/^https?:\/\//i.test(decoded)) return decoded;
+  if (decoded.startsWith("//")) return `https:${decoded}`;
+  if (decoded.startsWith("./")) return `https://en.wikipedia.org/wiki/${decoded.slice(2)}`;
+  if (decoded.startsWith("/")) return `https://en.wikipedia.org${decoded}`;
+  return null;
+};
+
+async function fetchLeadCitations(title: string, articleUrl: string): Promise<CitationSource[]> {
+  const query = new URLSearchParams({
+    action: "parse",
+    page: title,
+    prop: "text",
+    section: "0",
+    redirects: "1",
+    disableeditsection: "1",
+    format: "json",
+    formatversion: "2",
+  });
+  const response = await fetch(`https://en.wikipedia.org/w/api.php?${query}`, {
+    headers: requestHeaders,
+  });
+  if (!response.ok) return [];
+  const data = (await response.json()) as { parse?: { text?: string } };
+  const html = data.parse?.text;
+  if (!html) return [];
+  const normalizedHtml = html.replace(/&#95;|&#x5f;/gi, "_");
+
+  const paragraphs = [...normalizedHtml.matchAll(/<p(?:\s[^>]*)?>([\s\S]*?)<\/p>/gi)];
+  const leadParagraph = paragraphs
+    .map((match) => match[1])
+    .find((paragraph) => plainText(paragraph).length >= 80);
+  if (!leadParagraph) return [];
+
+  const paragraphCitationIds = [...leadParagraph.matchAll(/href="[^"]*#(cite_note-[^"]+)"/gi)]
+    .map((match) => decodeHtml(match[1]))
+    .filter((id, index, items) => items.indexOf(id) === index)
+    .slice(0, 6);
+  const leadParagraphs = paragraphs.map((match) => match[1]).join(" ");
+  const relatedLeadCitationIds = [...leadParagraphs.matchAll(/href="[^"]*#(cite_note-[^"]+)"/gi)]
+    .map((match) => decodeHtml(match[1]))
+    .filter((id, index, items) => items.indexOf(id) === index)
+    .slice(0, 12);
+  const leadBeforeReferences = normalizedHtml.split(/<div[^>]+class="[^"]*mw-references-wrap|<ol[^>]+class="[^"]*references/i)[0];
+  const contextCitationIds = [...leadBeforeReferences.matchAll(/href="[^"]*#(cite_note-[^"]+)"/gi)]
+    .map((match) => decodeHtml(match[1]));
+  const citationIds = [...paragraphCitationIds, ...relatedLeadCitationIds, ...contextCitationIds]
+    .filter((id, index, items) => items.indexOf(id) === index)
+    .slice(0, 24);
+
+  const sources: CitationSource[] = [];
+  let fullArticleHtml: string | null | undefined;
+  const loadFullArticleHtml = async () => {
+    if (fullArticleHtml !== undefined) return fullArticleHtml;
+    const fullQuery = new URLSearchParams({
+      action: "parse",
+      page: title,
+      prop: "text",
+      redirects: "1",
+      disableeditsection: "1",
+      format: "json",
+      formatversion: "2",
+    });
+    const fullResponse = await fetch(`https://en.wikipedia.org/w/api.php?${fullQuery}`, {
+      headers: requestHeaders,
+    });
+    if (!fullResponse.ok) {
+      fullArticleHtml = null;
+      return fullArticleHtml;
+    }
+    const fullData = (await fullResponse.json()) as { parse?: { text?: string } };
+    fullArticleHtml = fullData.parse?.text?.replace(/&#95;|&#x5f;/gi, "_") ?? null;
+    return fullArticleHtml;
+  };
+  for (const id of citationIds) {
+    const citationIsExact = paragraphCitationIds.includes(id);
+    const escapedId = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const notePattern = new RegExp(`<li[^>]+id="${escapedId}"[^>]*>([\\s\\S]*?)<\\/li>`, "i");
+    let note = normalizedHtml.match(notePattern)?.[1];
+    if (!note) {
+      note = (await loadFullArticleHtml())?.match(notePattern)?.[1];
+    }
+    if (!note) continue;
+
+    const links = [...note.matchAll(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)]
+      .map((match) => ({ url: absoluteCitationUrl(match[1]), label: plainText(match[2]) }))
+      .filter((link): link is { url: string; label: string } => Boolean(link.url))
+      .filter((link) => !link.url.includes(`#cite_ref-`));
+    const direct = links.find((link) => !link.url.startsWith("https://en.wikipedia.org/wiki/"))
+      ?? links.find((link) => link.url.includes("/wiki/Special:BookSources/"));
+    if (!/<cite\b/i.test(note)) continue;
+    const citationText = plainText(note).replace(/^\s*↑\s*/, "");
+    const url = direct?.url ?? `${articleUrl}#${id}`;
+    let publisher = "Wikipedia inline citation";
+    if (direct?.url) {
+      try {
+        publisher = new URL(direct.url).hostname.replace(/^www\./, "");
+      } catch {
+        publisher = "Linked source";
+      }
+    }
+    const fullTitle = citationText || direct?.label || `Citation ${sources.length + 1}`;
+    sources.push({
+      title: fullTitle.length > 180 ? `${fullTitle.slice(0, 177).trimEnd()}…` : fullTitle,
+      publisher,
+      url,
+      note: direct
+        ? citationIsExact
+          ? "Direct source linked by the inline citation attached to this overview paragraph."
+          : "Direct source cited in the article's lead or infobox; it is not attached to the displayed paragraph itself."
+        : citationIsExact
+          ? "Precise inline citation for this overview paragraph; no external full-text link is supplied in the article."
+          : "Precise bibliographic citation from the article's lead or infobox; it is not attached to the displayed paragraph itself and has no external full-text link.",
+    });
+    if (sources.length >= 6) break;
+  }
+
+  return sources.filter((source, index, items) => items.findIndex((item) => item.url === source.url) === index);
 }
 
 export async function GET(request: NextRequest) {
@@ -134,6 +284,11 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  const leadCitations = await fetchLeadCitations(summary.title, summary.fullurl).catch(() => []);
+  const revisionUrl = summary.revisions?.[0]?.revid
+    ? `${summary.fullurl}?oldid=${summary.revisions[0].revid}`
+    : summary.fullurl;
+
   return NextResponse.json(
     {
       name,
@@ -144,28 +299,15 @@ export async function GET(request: NextRequest) {
       reviewedAt: summary.revisions?.[0]?.timestamp ?? null,
       revision: summary.revisions?.[0]?.revid ?? null,
       sources: [
+        ...leadCitations,
         {
-          title: `Wikipedia — ${summary.title}`,
+          title: leadCitations.length ? `Wikipedia revision — ${summary.title}` : `Wikipedia — ${summary.title}`,
           publisher: "Wikimedia Foundation",
-          url: summary.fullurl,
-          note: "Open the article to review its inline citations and full bibliography.",
+          url: revisionUrl,
+          note: leadCitations.length
+            ? "Permanent article revision from which the overview and inline citations were extracted."
+            : "This lead paragraph exposes no inline citation. Open the permanent article revision to inspect the surrounding claim and editing provenance.",
         },
-        {
-          title: "Full citations and bibliography",
-          publisher: "Wikipedia contributors",
-          url: `${summary.fullurl}#References`,
-          note: "Direct link to the article's detailed source list when available.",
-        },
-        ...(summary.revisions?.[0]?.revid
-          ? [
-              {
-                title: "Revision history",
-                publisher: "Wikimedia Foundation",
-                url: `${summary.fullurl}?oldid=${summary.revisions[0].revid}`,
-                note: "Editorial history and provenance for the cited article.",
-              },
-            ]
-          : []),
       ],
     },
     { headers: { "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800" } },
