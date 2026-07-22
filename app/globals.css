@@ -41,15 +41,15 @@ h1 em { color: var(--coral); font-weight: 600; }
 .zoom-controls button { width: 34px; height: 32px; border: 0; background: transparent; cursor: pointer; font-size: 17px; }
 .zoom-controls button + button { border-left: 1px solid var(--line); }
 .map-stage { position: relative; flex: 1; min-height: 0; margin: 0 12px; overflow: hidden; border-radius: 16px; background: #07191f; }
-.map-stage svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; }
+.map-stage svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; shape-rendering: geometricPrecision; }
 .map-stage svg.is-panning { cursor: grabbing; }
 .sphere { fill: rgba(219, 225, 210, .06); stroke: rgba(210,222,216,.3); stroke-width: .8; }
 .graticule { fill: none; stroke: rgba(210,222,216,.11); stroke-width: .5; }
-.territory { stroke: #07191f; stroke-width: .65; opacity: .82; filter: url(#soft-edge); transition: opacity .15s, filter .15s; cursor: default; }
+.territory { stroke: #07191f; stroke-width: .65; vector-effect: non-scaling-stroke; opacity: .82; transition: opacity .15s, stroke .15s, stroke-width .15s; cursor: default; }
 .territory.named { cursor: pointer; }
 .territory.clickable { cursor: pointer; }
-.territory:hover, .territory:focus { opacity: 1; filter: brightness(1.2); outline: none; }
-.territory.selected { opacity: 1; stroke: #fff7df; stroke-width: 2.4; filter: brightness(1.18) drop-shadow(0 0 4px rgba(255,255,255,.5)); }
+.territory:hover, .territory:focus { opacity: 1; stroke: #d8e4dc; stroke-width: 1.15; outline: none; }
+.territory.selected { opacity: 1; stroke: #fff7df; stroke-width: 2.4; }
 .territory.unnamed { opacity: .28; }
 .map-state { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; color: #dce6df; background: rgba(7,25,31,.77); font: 600 15px var(--font-cormorant), serif; letter-spacing: .03em; }
 .map-state.error { color: #ffc1aa; }

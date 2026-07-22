@@ -483,7 +483,6 @@ export default function Home() {
               }}
               onPointerDown={(event) => {
                 if (event.button !== 0 || zoomLevel <= 1) return;
-                svgRef.current?.setPointerCapture(event.pointerId);
                 panStart.current = { clientX: event.clientX, clientY: event.clientY, view: mapView };
                 didPan.current = false;
               }}
@@ -493,6 +492,9 @@ export default function Home() {
                 if (!start || !rect || zoomLevel <= 1) return;
                 const screenDistance = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY);
                 if (screenDistance < 7) return;
+                if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                }
                 didPan.current = true;
                 setIsPanning(true);
                 const deltaX = ((event.clientX - start.clientX) / rect.width) * start.view.width;
@@ -504,14 +506,20 @@ export default function Home() {
                 });
               }}
               onPointerUp={(event) => {
-                svgRef.current?.releasePointerCapture(event.pointerId);
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  event.currentTarget.releasePointerCapture(event.pointerId);
+                }
                 panStart.current = null;
                 setIsPanning(false);
                 window.setTimeout(() => { didPan.current = false; }, 0);
               }}
+              onPointerCancel={() => {
+                panStart.current = null;
+                didPan.current = false;
+                setIsPanning(false);
+              }}
             >
               <defs>
-                <filter id="soft-edge"><feGaussianBlur stdDeviation="0.35" /></filter>
                 <radialGradient id="ocean-glow" cx="50%" cy="45%" r="68%">
                   <stop offset="0%" stopColor="#152d35" />
                   <stop offset="100%" stopColor="#07191f" />
