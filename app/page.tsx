@@ -372,19 +372,21 @@ export default function Home() {
                 zoomMap(event.deltaY < 0 ? 0.78 : 1.28, event.clientX, event.clientY);
               }}
               onPointerDown={(event) => {
-                if (event.button !== 0) return;
+                if (event.button !== 0 || zoomLevel <= 1) return;
                 svgRef.current?.setPointerCapture(event.pointerId);
                 panStart.current = { clientX: event.clientX, clientY: event.clientY, view: mapView };
                 didPan.current = false;
-                setIsPanning(true);
               }}
               onPointerMove={(event) => {
                 const start = panStart.current;
                 const rect = svgRef.current?.getBoundingClientRect();
                 if (!start || !rect || zoomLevel <= 1) return;
+                const screenDistance = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY);
+                if (screenDistance < 7) return;
+                didPan.current = true;
+                setIsPanning(true);
                 const deltaX = ((event.clientX - start.clientX) / rect.width) * start.view.width;
                 const deltaY = ((event.clientY - start.clientY) / rect.height) * start.view.height;
-                if (Math.abs(deltaX) + Math.abs(deltaY) > 2) didPan.current = true;
                 setMapView({
                   ...start.view,
                   x: Math.max(0, Math.min(MAP_WIDTH - start.view.width, start.view.x - deltaX)),
