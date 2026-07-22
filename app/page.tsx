@@ -1,6 +1,6 @@
 "use client";
 
-import { geoGraticule10, geoNaturalEarth1, geoPath } from "d3-geo";
+import { geoEquirectangular, geoGraticule10, geoPath } from "d3-geo";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type HistoryFeature = GeoJSON.Feature<GeoJSON.Geometry, Record<string, unknown>>;
@@ -183,6 +183,8 @@ export default function Home() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [mapView, setMapView] = useState<MapView>({ x: 0, y: 0, width: MAP_WIDTH, height: MAP_HEIGHT });
   const [isPanning, setIsPanning] = useState(false);
+  const [showTerrain, setShowTerrain] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);
   const [showInfo, setShowInfo] = useState(false);
   const [brief, setBrief] = useState<CivilizationBrief | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
@@ -196,9 +198,15 @@ export default function Home() {
   const cache = useRef(new Map<number, HistoryCollection>());
   const svgRef = useRef<SVGSVGElement | null>(null);
   const panStart = useRef<{ clientX: number; clientY: number; view: MapView } | null>(null);
+  const panFrame = useRef<number | null>(null);
+  const pendingPanView = useRef<MapView | null>(null);
   const didPan = useRef(false);
   const snapshot = snapshotFor(year);
   const zoomLevel = MAP_WIDTH / mapView.width;
+
+  useEffect(() => () => {
+    if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
+  }, []);
 
   useEffect(() => {
     fetch("/data/index.json")
@@ -286,7 +294,7 @@ export default function Home() {
 
   const projection = useMemo(
     () =>
-      geoNaturalEarth1().fitExtent(
+      geoEquirectangular().fitExtent(
         [
           [20, 18],
           [MAP_WIDTH - 20, MAP_HEIGHT - 18],
@@ -296,6 +304,44 @@ export default function Home() {
     [],
   );
   const path = useMemo(() => geoPath(projection), [projection]);
+  const terrainBounds = useMemo(() => {
+    const topLeft = projection([-180, 90]) ?? [0, 0];
+    const bottomRight = projection([180, -90]) ?? [MAP_WIDTH, MAP_HEIGHT];
+    return {
+      x: topLeft[0],
+      y: topLeft[1],
+      width: bottomRight[0] - topLeft[0],
+      height: bottomRight[1] - topLeft[1],
+    };
+  }, [projection]);
+  const renderedFeatures = useMemo(() => {
+    if (!collection) return [];
+    return collection.features.flatMap((feature, index) => {
+      const d = path(feature);
+      if (!d) return [];
+      const name = cleanName(feature);
+      return [{ feature, index, d, name, label: featureLabel(feature) }];
+    });
+  }, [collection, path]);
+  const civilizationLabels = useMemo(() => {
+    const largestByName = new Map<string, { name: string; point: [number, number]; area: number }>();
+    for (const item of renderedFeatures) {
+      if (!item.name || item.name.toLowerCase() === "unclaimed") continue;
+      const area = path.area(item.feature);
+      const point = path.centroid(item.feature);
+      if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) continue;
+      const current = largestByName.get(item.name);
+      if (!current || area > current.area) largestByName.set(item.name, { name: item.name, point, area });
+    }
+    return [...largestByName.values()].sort((a, b) => b.area - a.area);
+  }, [path, renderedFeatures]);
+  const visibleLabels = useMemo(() => {
+    if (!showLabels || zoomLevel < 1.35) return [];
+    const limit = zoomLevel >= 3 ? 42 : zoomLevel >= 2 ? 28 : 16;
+    const labels = civilizationLabels.slice(0, limit);
+    const selectedLabel = selected ? civilizationLabels.find((item) => item.name === selected) : null;
+    return selectedLabel && !labels.includes(selectedLabel) ? [...labels, selectedLabel] : labels;
+  }, [civilizationLabels, selected, showLabels, zoomLevel]);
 
   const namedCivilizations = useMemo(() => {
     if (!collection) return [];
@@ -348,6 +394,23 @@ export default function Home() {
     setSelected(cleanName(feature) ?? featureLabel(feature));
   }, []);
 
+  const queuePanView = useCallback((view: MapView) => {
+    pendingPanView.current = view;
+    if (panFrame.current !== null) return;
+    panFrame.current = window.requestAnimationFrame(() => {
+      if (pendingPanView.current) setMapView(pendingPanView.current);
+      pendingPanView.current = null;
+      panFrame.current = null;
+    });
+  }, []);
+
+  const flushPanView = useCallback(() => {
+    if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
+    if (pendingPanView.current) setMapView(pendingPanView.current);
+    pendingPanView.current = null;
+    panFrame.current = null;
+  }, []);
+
   const zoomMap = useCallback((factor: number, clientX?: number, clientY?: number) => {
     setMapView((current) => {
       const nextWidth = Math.max(190, Math.min(MAP_WIDTH, current.width * factor));
@@ -389,11 +452,17 @@ export default function Home() {
               <strong>{year.toLocaleString()} <small>CE</small></strong>
             </div>
             <div className="snapshot-pill">Map snapshot · {snapshot === 0 ? "1 BCE" : `${snapshot} CE`}</div>
-            <div className="zoom-controls" aria-label="Map zoom controls">
-              <span>{zoomLevel.toFixed(1)}×</span>
-              <button onClick={() => zoomMap(0.68)} aria-label="Zoom in">＋</button>
-              <button onClick={() => zoomMap(1.47)} aria-label="Zoom out">−</button>
-              <button onClick={resetMapView} aria-label="Reset map view">↺</button>
+            <div className="map-actions">
+              <div className="layer-controls" aria-label="Map layers">
+                <button className={showTerrain ? "active" : ""} onClick={() => setShowTerrain((value) => !value)} aria-pressed={showTerrain}>Terrain</button>
+                <button className={showLabels ? "active" : ""} onClick={() => setShowLabels((value) => !value)} aria-pressed={showLabels}>Labels</button>
+              </div>
+              <div className="zoom-controls" aria-label="Map zoom controls">
+                <span>{zoomLevel.toFixed(1)}×</span>
+                <button onClick={() => zoomMap(0.68)} aria-label="Zoom in">＋</button>
+                <button onClick={() => zoomMap(1.47)} aria-label="Zoom out">−</button>
+                <button onClick={resetMapView} aria-label="Reset map view">↺</button>
+              </div>
             </div>
           </div>
 
@@ -429,7 +498,7 @@ export default function Home() {
                 setIsPanning(true);
                 const deltaX = ((event.clientX - start.clientX) / rect.width) * start.view.width;
                 const deltaY = ((event.clientY - start.clientY) / rect.height) * start.view.height;
-                setMapView({
+                queuePanView({
                   ...start.view,
                   x: Math.max(0, Math.min(MAP_WIDTH - start.view.width, start.view.x - deltaX)),
                   y: Math.max(0, Math.min(MAP_HEIGHT - start.view.height, start.view.y - deltaY)),
@@ -439,11 +508,13 @@ export default function Home() {
                 if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                   event.currentTarget.releasePointerCapture(event.pointerId);
                 }
+                flushPanView();
                 panStart.current = null;
                 setIsPanning(false);
                 window.setTimeout(() => { didPan.current = false; }, 0);
               }}
               onPointerCancel={() => {
+                flushPanView();
                 panStart.current = null;
                 didPan.current = false;
                 setIsPanning(false);
@@ -454,17 +525,26 @@ export default function Home() {
                   <stop offset="0%" stopColor="#152d35" />
                   <stop offset="100%" stopColor="#07191f" />
                 </radialGradient>
+                <clipPath id="world-clip"><path d={path({ type: "Sphere" }) ?? undefined} /></clipPath>
               </defs>
               <rect width={MAP_WIDTH} height={MAP_HEIGHT} rx="22" fill="url(#ocean-glow)" />
               <g className="map-content">
+                {showTerrain && (
+                  <image
+                    className="terrain-layer"
+                    href="/data/natural-earth-2.jpg"
+                    x={terrainBounds.x}
+                    y={terrainBounds.y}
+                    width={terrainBounds.width}
+                    height={terrainBounds.height}
+                    preserveAspectRatio="none"
+                    clipPath="url(#world-clip)"
+                  />
+                )}
                 <path d={path({ type: "Sphere" }) ?? undefined} className="sphere" />
                 <path d={path(geoGraticule10()) ?? undefined} className="graticule" />
-                {collection?.features.map((feature, index) => {
-                  const name = cleanName(feature);
-                  const label = featureLabel(feature);
+                {renderedFeatures.map(({ feature, index, d, name, label }) => {
                   const active = Boolean((name && selected === name) || selectedFeature === feature);
-                  const d = path(feature) ?? undefined;
-                  if (!d) return null;
                   return (
                     <path
                       key={`${snapshot}-${index}`}
@@ -481,10 +561,23 @@ export default function Home() {
                     />
                   );
                 })}
+                <g className="civilization-labels" aria-hidden="true">
+                  {visibleLabels.map(({ name, point }) => (
+                    <text
+                      key={name}
+                      x={point[0]}
+                      y={point[1]}
+                      className={selected === name ? "selected" : ""}
+                      style={{ fontSize: `${10 / zoomLevel}px`, strokeWidth: `${2.8 / zoomLevel}px` }}
+                    >
+                      {name}
+                    </text>
+                  ))}
+                </g>
               </g>
             </svg>
             {tooltip && <div className="tooltip" style={{ left: tooltip.x + 14, top: tooltip.y + 14 }}>{tooltip.name}</div>}
-            <div className="map-legend"><i /> Boundaries are approximate <span>Scroll to zoom · drag to pan · click to inspect</span></div>
+            <div className="map-legend"><i /> Historical boundaries are approximate <em>Terrain · Natural Earth II</em><span>Scroll to zoom · drag to pan · click to inspect</span></div>
           </div>
 
           <div className="timeline">
@@ -583,7 +676,7 @@ export default function Home() {
             <p className="drawer-lead">A living view of recorded civilizations and cultural regions across the first millennium.</p>
             <div className="info-section">
               <span>01</span>
-              <div><h3>How to read the map</h3><p>Choose any year from 0–1000 CE. Status updates immediately, while the colored geometry uses the latest available century snapshot at or before that year. Scroll or use +/− to zoom, drag to pan, then click a region to inspect it.</p></div>
+              <div><h3>How to read the map</h3><p>Choose any year from 0–1000 CE. Status updates immediately, while the colored geometry uses the latest available century snapshot at or before that year. Scroll or use +/− to zoom, drag to pan, then click a region to inspect it. Terrain and civilization labels are independent layers and can be switched off from the map toolbar.</p></div>
             </div>
             <div className="info-section">
               <span>02</span>
@@ -591,7 +684,7 @@ export default function Home() {
             </div>
             <div className="info-section">
               <span>03</span>
-              <div><h3>Source and license</h3><p><a href="https://github.com/aourednik/historical-basemaps" target="_blank" rel="noreferrer">Historical Basemaps by André Ourednik ↗</a>, licensed GPL-3.0. Coverage includes named states, kingdoms, empires, archaeological cultures, and regional peoples represented by the source.</p></div>
+              <div><h3>Source and license</h3><p><a href="https://github.com/aourednik/historical-basemaps" target="_blank" rel="noreferrer">Historical Basemaps by André Ourednik ↗</a>, licensed GPL-3.0, supplies the historical regions. The physical landscape is a performance-optimized edition of <a href="https://www.naturalearthdata.com/downloads/50m-raster-data/50m-natural-earth-2/" target="_blank" rel="noreferrer">Natural Earth II ↗</a>, whose raster and vector data are public domain. It is a geographic orientation layer, not evidence for a historical border.</p></div>
             </div>
             <div className="info-section">
               <span>04</span>
