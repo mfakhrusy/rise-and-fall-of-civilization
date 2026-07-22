@@ -204,6 +204,7 @@ export default function Home() {
   const [isResizingDetail, setIsResizingDetail] = useState(false);
   const [mapTextScaleX, setMapTextScaleX] = useState(1);
   const [showInfo, setShowInfo] = useState(false);
+  const [isInfoClosing, setIsInfoClosing] = useState(false);
   const [brief, setBrief] = useState<CivilizationBrief | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -221,6 +222,7 @@ export default function Home() {
   const sidebarResizeStart = useRef<{ clientX: number; width: number } | null>(null);
   const detailResizeStart = useRef<{ clientY: number; height: number } | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
+  const infoCloseTimer = useRef<number | null>(null);
   const didPan = useRef(false);
   const snapshot = snapshotFor(year);
   const zoomLevel = MAP_WIDTH / mapView.width;
@@ -228,6 +230,7 @@ export default function Home() {
 
   useEffect(() => () => {
     if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
+    if (infoCloseTimer.current !== null) window.clearTimeout(infoCloseTimer.current);
   }, []);
 
   useEffect(() => {
@@ -552,13 +555,44 @@ export default function Home() {
     setSidebarWidth((current) => constrainSidebarWidth(current > 440 ? SIDEBAR_DEFAULT : 560));
   }, [constrainSidebarWidth]);
 
+  const openInfo = useCallback(() => {
+    if (infoCloseTimer.current !== null) window.clearTimeout(infoCloseTimer.current);
+    infoCloseTimer.current = null;
+    setIsInfoClosing(false);
+    setShowInfo(true);
+  }, []);
+
+  const closeInfo = useCallback((immediate = false) => {
+    if (isInfoClosing) return;
+    if (immediate) {
+      setShowInfo(false);
+      setIsInfoClosing(false);
+      return;
+    }
+    setIsInfoClosing(true);
+    infoCloseTimer.current = window.setTimeout(() => {
+      setShowInfo(false);
+      setIsInfoClosing(false);
+      infoCloseTimer.current = null;
+    }, 150);
+  }, [isInfoClosing]);
+
+  useEffect(() => {
+    if (!showInfo) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeInfo(true);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [closeInfo, showInfo]);
+
   return (
     <main className="atlas-shell">
       <header className="topbar">
         <a className="brand" href="#map" aria-label="Chronicle Atlas home">
           <span>Chronicle Atlas</span>
         </a>
-        <button className="method-link" onClick={() => setShowInfo(true)}>About</button>
+        <button className="method-link" onClick={openInfo}>About</button>
       </header>
 
       <section
@@ -985,9 +1019,9 @@ export default function Home() {
       </section>
 
       {showInfo && (
-        <div className="info-backdrop" onMouseDown={() => setShowInfo(false)}>
+        <div className={`info-backdrop ${isInfoClosing ? "is-closing" : ""}`} onMouseDown={() => closeInfo()}>
           <aside className="info-drawer" role="dialog" aria-modal="true" aria-labelledby="info-title" onMouseDown={(event) => event.stopPropagation()}>
-            <button className="drawer-close" onClick={() => setShowInfo(false)} aria-label="Close information">×</button>
+            <button className="drawer-close" onClick={() => closeInfo()} aria-label="Close information">×</button>
             <h2 id="info-title">About this atlas</h2>
             <div className="info-section">
               <div><h3>How to read the map</h3><p>Choose any year from 0–1000 CE. Status updates immediately, while the colored geometry uses the latest available century snapshot at or before that year. Scroll or use +/− to zoom, drag to pan, then click a region or city to inspect it. Terrain, civilization labels, and important cities are independent layers and can be switched off from the map toolbar.</p></div>
