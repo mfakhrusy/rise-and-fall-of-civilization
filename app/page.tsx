@@ -15,12 +15,11 @@ type HistoryIndex = {
 };
 
 type CivilizationBrief = {
-  status: "reference-overview" | "unavailable";
+  status: "reference-overview" | "wikidata-record" | "dataset-record";
   title?: string;
   description?: string | null;
   brief?: string;
   reviewedAt?: string | null;
-  message?: string;
   sources: Array<{
     title: string;
     publisher: string;
@@ -83,35 +82,56 @@ const REFERENCE_TITLES: Record<string, string> = {
 
 async function fetchWikipediaBrief(name: string, signal: AbortSignal): Promise<CivilizationBrief> {
   const title = REFERENCE_TITLES[name] ?? name;
-  const query = new URLSearchParams({
-    origin: "*",
-    action: "query",
-    prop: "extracts|info|revisions",
-    exintro: "1",
-    explaintext: "1",
-    inprop: "url",
-    rvlimit: "1",
-    rvprop: "ids|timestamp",
-    redirects: "1",
-    format: "json",
-    formatversion: "2",
-    titles: title,
-  });
-  const response = await fetch(`https://en.wikipedia.org/w/api.php?${query}`, { signal });
-  if (!response.ok) throw new Error("Reference request failed");
-  const data = (await response.json()) as {
-    query?: { pages?: Array<{
-      missing?: boolean;
-      title?: string;
-      extract?: string;
-      fullurl?: string;
-      revisions?: Array<{ revid?: number; timestamp?: string }>;
-    }> };
+  const fetchPage = async (pageTitle: string) => {
+    const query = new URLSearchParams({
+      origin: "*",
+      action: "query",
+      prop: "extracts|info|revisions",
+      exintro: "1",
+      explaintext: "1",
+      inprop: "url",
+      rvlimit: "1",
+      rvprop: "ids|timestamp",
+      redirects: "1",
+      format: "json",
+      formatversion: "2",
+      titles: pageTitle,
+    });
+    const response = await fetch(`https://en.wikipedia.org/w/api.php?${query}`, { signal });
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      query?: { pages?: Array<{
+        missing?: boolean;
+        title?: string;
+        extract?: string;
+        fullurl?: string;
+        revisions?: Array<{ revid?: number; timestamp?: string }>;
+      }> };
+    };
+    const page = data.query?.pages?.[0];
+    return page?.extract && page.title && page.fullurl && !page.missing ? page : null;
   };
-  const page = data.query?.pages?.[0];
-  if (!page?.extract || !page.title || !page.fullurl || page.missing) {
-    return { status: "unavailable", message: "No sufficiently specific reference overview was found for this dataset label.", sources: [] };
+
+  let page = await fetchPage(title);
+  if (!page) {
+    const searchQuery = new URLSearchParams({
+      origin: "*",
+      action: "query",
+      list: "search",
+      srsearch: `${title} history civilization`,
+      srnamespace: "0",
+      srlimit: "3",
+      format: "json",
+    });
+    const searchResponse = await fetch(`https://en.wikipedia.org/w/api.php?${searchQuery}`, { signal });
+    if (searchResponse.ok) {
+      const searchData = (await searchResponse.json()) as { query?: { search?: Array<{ title: string }> } };
+      const match = searchData.query?.search?.[0]?.title;
+      if (match) page = await fetchPage(match);
+    }
   }
+
+  if (!page) throw new Error("No Wikipedia match");
   const revision = page.revisions?.[0];
   return {
     status: "reference-overview",
@@ -124,6 +144,66 @@ async function fetchWikipediaBrief(name: string, signal: AbortSignal): Promise<C
       ...(revision?.revid ? [{ title: "Cited article revision", publisher: "Wikimedia Foundation", url: `${page.fullurl}?oldid=${revision.revid}`, note: "Permanent revision used for this overview." }] : []),
     ],
   };
+}
+
+async function fetchWikidataBrief(name: string, signal: AbortSignal): Promise<CivilizationBrief> {
+  const query = new URLSearchParams({
+    origin: "*",
+    action: "wbsearchentities",
+    search: REFERENCE_TITLES[name] ?? name,
+    language: "en",
+    uselang: "en",
+    type: "item",
+    limit: "5",
+    format: "json",
+  });
+  const response = await fetch(`https://www.wikidata.org/w/api.php?${query}`, { signal });
+  if (!response.ok) throw new Error("No Wikidata match");
+  const data = (await response.json()) as {
+    search?: Array<{ id: string; label: string; description?: string; concepturi: string }>;
+  };
+  const result = data.search?.find((item) => item.description);
+  if (!result?.description) throw new Error("No Wikidata description");
+  return {
+    status: "wikidata-record",
+    title: result.label,
+    brief: `${result.label} is described by Wikidata as ${result.description.replace(/\.$/, "")}. This is a structured-data fallback; consult the linked entity and its referenced statements before relying on it for detailed interpretation.`,
+    sources: [
+      { title: `Wikidata — ${result.label}`, publisher: "Wikimedia Foundation", url: result.concepturi, note: "Structured entity record; individual claims may include their own references." },
+    ],
+  };
+}
+
+function datasetBrief(name: string, snapshot: number): CivilizationBrief {
+  const sourceFilename = snapshot === 0 ? "world_bc1.geojson" : `world_${snapshot}.geojson`;
+  return {
+    status: "dataset-record",
+    title: name,
+    brief:
+      name === "Unrecorded region"
+        ? `This polygon appears without a usable historical label in the Historical Basemaps ${snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot. The app preserves the source geometry but does not infer an identity for it.`
+        : `${name} is recorded as a mapped polity, people, or cultural region in the Historical Basemaps ${snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot. The dataset does not supply enough feature-level bibliography for a more specific claim, so this entry is deliberately limited to the mapped record.`,
+    sources: [
+      { title: `Historical Basemaps — ${sourceFilename}`, publisher: "André Ourednik and contributors", url: `https://github.com/aourednik/historical-basemaps/blob/master/geojson/${sourceFilename}`, note: "Exact GeoJSON snapshot containing this label and geometry." },
+      { title: "Dataset methodology and limitations", publisher: "Historical Basemaps", url: "https://github.com/aourednik/historical-basemaps#readme", note: "Field definitions, border-confidence scale, conceptual limitations, and source credits." },
+      { title: "GPL-3.0 dataset license", publisher: "Historical Basemaps", url: "https://github.com/aourednik/historical-basemaps/blob/master/LICENSE", note: "License governing the included historical boundary data." },
+    ],
+  };
+}
+
+function inferenceFor(name: string, precision: string | null) {
+  const normalized = name.toLowerCase();
+  const confidence = precision ?? "approximate";
+  if (/culture|complex|hopewell|nazca|moche|teotihu|monte|archaeolog/.test(normalized)) {
+    return `This is best read as an archaeological distribution zone, usually reconstructed from recurring material evidence such as settlement patterns, ceramics, burials, monuments, and trade. Its ${confidence} boundary is not evidence of a single surveyed frontier.`;
+  }
+  if (/hunter|gatherer|people|tribe|ainu|saami|kho|polynesian|austronesian/.test(normalized)) {
+    return `This is best read as a broad cultural or population zone, commonly inferred from archaeology, language, ethnography, subsistence patterns, and settlement evidence. The ${confidence} outline may overlap neighboring identities and should not be treated as exclusive sovereignty.`;
+  }
+  if (/empire|kingdom|dynasty|state|caliphate|emirate|duchy|republic|roman|han/.test(normalized)) {
+    return `This is best read as reconstructed political reach: historians typically compare chronicles, administrative records, tribute or taxation, military control, archaeology, and earlier historical maps. A ${confidence} outline can include tributaries or intermittent influence rather than uniform day-to-day rule.`;
+  }
+  return `This geometry is a cartographic synthesis rather than a surveyed ancient border. Historians may combine written records, archaeology, linguistic or ethnographic evidence, and earlier maps; the source classifies this outline as ${confidence}.`;
 }
 
 const cleanName = (feature: HistoryFeature) => {
@@ -164,6 +244,7 @@ export default function Home() {
   const [collection, setCollection] = useState<HistoryCollection | null>(null);
   const [historyIndex, setHistoryIndex] = useState<HistoryIndex | null>(null);
   const [selected, setSelected] = useState<string | null>("Roman Empire");
+  const [selectedFeature, setSelectedFeature] = useState<HistoryFeature | null>(null);
   const [search, setSearch] = useState("");
   const [isPlaying, setIsPlaying] = useState(false);
   const [mapView, setMapView] = useState<MapView>({ x: 0, y: 0, width: MAP_WIDTH, height: MAP_HEIGHT });
@@ -246,20 +327,32 @@ export default function Home() {
     const controller = new AbortController();
     setBriefLoading(true);
     setBrief(null);
-    fetch(`/api/civilization?name=${encodeURIComponent(selected)}`, { signal: controller.signal })
+    const serverFallback = datasetBrief(selected, snapshot);
+    fetch(`/api/civilization?name=${encodeURIComponent(selected)}&snapshot=${snapshot}`, { signal: controller.signal })
       .then((response) => response.json())
-      .then(async (data: CivilizationBrief) => data.status === "unavailable" ? fetchWikipediaBrief(selected, controller.signal) : data)
+      .then(async (data: CivilizationBrief) => {
+        if (data.status === "reference-overview" || selected === "Unrecorded region") return data;
+        try {
+          return await fetchWikipediaBrief(selected, controller.signal);
+        } catch {
+          try {
+            return await fetchWikidataBrief(selected, controller.signal);
+          } catch {
+            return data.status === "dataset-record" ? data : serverFallback;
+          }
+        }
+      })
       .then((data: CivilizationBrief) => setBrief(data))
       .catch((reason: Error) => {
         if (reason.name !== "AbortError") {
-          setBrief({ status: "unavailable", message: "The research source is temporarily unavailable.", sources: [] });
+          setBrief(serverFallback);
         }
       })
       .finally(() => {
         if (!controller.signal.aborted) setBriefLoading(false);
       });
     return () => controller.abort();
-  }, [selected]);
+  }, [selected, snapshot]);
 
   const projection = useMemo(
     () =>
@@ -295,17 +388,34 @@ export default function Home() {
   }, [namedCivilizations, search]);
 
   const selectedYears = selected ? historyIndex?.civilizations[selected] ?? [] : [];
-  const isSelectedActive = namedCivilizations.some(({ name }) => name === selected);
+  const selectedFeatures = useMemo(
+    () => collection?.features.filter((item) => cleanName(item) === selected) ?? [],
+    [collection, selected],
+  );
+  const representativeFeature = selectedFeature && (cleanName(selectedFeature) === selected || featureLabel(selectedFeature) === selected)
+    ? selectedFeature
+    : selectedFeatures[0] ?? null;
+  const isSelectedActive = selectedFeatures.length > 0 || Boolean(representativeFeature);
   const precision = useMemo(() => {
-    if (!collection || !selected) return null;
-    const feature = collection.features.find((item) => cleanName(item) === selected);
-    const value = Number(feature?.properties?.BORDERPRECISION ?? 1);
+    if (!representativeFeature) return null;
+    const value = Number(representativeFeature.properties?.BORDERPRECISION ?? 1);
     return value === 3 ? "documented" : value === 2 ? "moderate" : "approximate";
-  }, [collection, selected]);
+  }, [representativeFeature]);
+  const featureMetadata = useMemo(() => {
+    const properties = representativeFeature?.properties ?? {};
+    const featureSources = [properties.INFO_UR, properties.wikipedia]
+      .filter((value): value is string => typeof value === "string" && /^https?:\/\//.test(value));
+    return {
+      recordedName: properties.NAME ? String(properties.NAME) : null,
+      subject: properties.SUBJECTO ? String(properties.SUBJECTO) : null,
+      partOf: properties.PARTOF ? String(properties.PARTOF) : null,
+      featureSources: [...new Set(featureSources)],
+    };
+  }, [representativeFeature]);
 
   const selectFeature = useCallback((feature: HistoryFeature) => {
-    const name = cleanName(feature);
-    if (name) setSelected(name);
+    setSelectedFeature(feature);
+    setSelected(cleanName(feature) ?? featureLabel(feature));
   }, []);
 
   const zoomMap = useCallback((factor: number, clientX?: number, clientY?: number) => {
@@ -414,7 +524,7 @@ export default function Home() {
                 {collection?.features.map((feature, index) => {
                   const name = cleanName(feature);
                   const label = featureLabel(feature);
-                  const active = Boolean(name && selected === name);
+                  const active = Boolean((name && selected === name) || selectedFeature === feature);
                   const d = path(feature) ?? undefined;
                   if (!d) return null;
                   return (
@@ -422,8 +532,8 @@ export default function Home() {
                       key={`${snapshot}-${index}`}
                       d={d}
                       fill={colorFor(name)}
-                      className={`territory ${active ? "selected" : ""} ${name ? "named" : "unnamed"}`}
-                      tabIndex={name ? 0 : -1}
+                      className={`territory ${active ? "selected" : ""} ${name ? "named" : "unnamed clickable"}`}
+                      tabIndex={0}
                       aria-label={name ? `${label}, part of ${name}` : label}
                       onClick={() => { if (!didPan.current) selectFeature(feature); }}
                       onKeyDown={(event) => {
@@ -461,7 +571,7 @@ export default function Home() {
           </label>
           <div className="civilization-list">
             {visibleCivilizations.map(({ name, regions }) => (
-              <button key={name} className={selected === name ? "active" : ""} onClick={() => setSelected(name)}>
+              <button key={name} className={selected === name ? "active" : ""} onClick={() => { setSelectedFeature(null); setSelected(name); }}>
                 <i style={{ backgroundColor: colorFor(name) }} />
                 <span>{name}<small>{regions > 1 ? `${regions} mapped regions` : "Mapped region"}</small></span>
                 <b>›</b>
@@ -478,12 +588,31 @@ export default function Home() {
               </div>
               <dl>
                 <div><dt>Boundary confidence</dt><dd>{precision ?? "—"}</dd></div>
-                <div><dt>Dataset appearances</dt><dd>{selectedYears.length ? selectedYears.map((value) => value === 0 ? "1 BCE" : value).join(" · ") : "No indexed snapshots"}</dd></div>
+                <div><dt>Dataset appearances</dt><dd>{selectedYears.length ? selectedYears.map((value) => value === 0 ? "1 BCE" : value).join(" · ") : "Current mapped feature"}</dd></div>
               </dl>
+              <section className="boundary-evidence">
+                <div className="research-heading"><span>WHY THIS REGION IS MAPPED</span><b>Interpretive</b></div>
+                <p className="brief-text">{inferenceFor(selected, precision)}</p>
+                <div className="evidence-grid">
+                  <div><span>Recorded label</span><strong>{featureMetadata.recordedName ?? selected}</strong></div>
+                  <div><span>Subject / authority</span><strong>{featureMetadata.subject ?? "Not specified"}</strong></div>
+                  <div><span>Part of</span><strong>{featureMetadata.partOf ?? "Not specified"}</strong></div>
+                  <div><span>Mapped pieces</span><strong>{Math.max(1, selectedFeatures.length)}</strong></div>
+                </div>
+                <p className="evidence-caveat">This explanation is inferred from the entity type and the source’s precision field. Unless a feature-specific link appears below, the dataset does not document a polygon-by-polygon argument.</p>
+                {featureMetadata.featureSources.length > 0 && (
+                  <div className="source-list compact">
+                    <span>FEATURE-SPECIFIC LINKS</span>
+                    {featureMetadata.featureSources.map((url) => (
+                      <a key={url} href={url} target="_blank" rel="noreferrer"><strong>Original feature reference ↗</strong><small>{url}</small></a>
+                    ))}
+                  </div>
+                )}
+              </section>
               <section className="research-brief" aria-live="polite">
                 <div className="research-heading">
-                  <span>REFERENCE OVERVIEW</span>
-                  {brief?.status === "reference-overview" && <b>Source-backed</b>}
+                  <span>{brief?.status === "dataset-record" ? "DATASET RECORD" : brief?.status === "wikidata-record" ? "STRUCTURED REFERENCE" : "REFERENCE OVERVIEW"}</span>
+                  {brief && <b>{brief.status === "dataset-record" ? "Primary map source" : "Source-backed"}</b>}
                 </div>
                 {briefLoading && <p className="brief-loading">Checking historical references…</p>}
                 {!briefLoading && brief?.brief && (
@@ -501,7 +630,6 @@ export default function Home() {
                     </div>
                   </>
                 )}
-                {!briefLoading && brief?.status === "unavailable" && <p className="brief-unavailable">{brief.message}</p>}
               </section>
             </div>
           )}
@@ -529,7 +657,11 @@ export default function Home() {
             </div>
             <div className="info-section">
               <span>04</span>
-              <div><h3>Research standard</h3><p>Civilization briefs are retrieved from Wikipedia as transparent reference overviews, never written as uncited generated prose. Every brief includes its article and revision history so you can inspect the inline citations, bibliography, and editorial provenance. Entries without a sufficiently specific match remain explicitly unavailable.</p></div>
+              <div><h3>Research standard</h3><p>The app tries an exact Wikipedia match, corrected historical names, Wikipedia search, and Wikidata before falling back to the exact Historical Basemaps record. Every selection therefore retains a visible source trail. Interpretive boundary explanations are clearly labeled as inference and are never presented as feature-specific proof.</p></div>
+            </div>
+            <div className="info-section">
+              <span>05</span>
+              <div><h3>Why shapes remain uncertain</h3><p>The map source explicitly warns that ancient cultural areas can overlap and that modern polygon geometry is an imperfect representation of premodern authority. Its BORDERPRECISION field distinguishes approximate, moderately precise, and legally determined boundaries; this app preserves that distinction and links the exact snapshot used.</p></div>
             </div>
             <p className="drawer-footnote">The 0 CE view uses the source’s 1 BCE snapshot because the historical calendar has no year zero.</p>
           </aside>

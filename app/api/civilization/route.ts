@@ -87,6 +87,10 @@ async function searchTitle(name: string) {
 
 export async function GET(request: NextRequest) {
   const name = request.nextUrl.searchParams.get("name")?.trim();
+  const requestedSnapshot = Number(request.nextUrl.searchParams.get("snapshot"));
+  const snapshot = Number.isFinite(requestedSnapshot) && requestedSnapshot >= 0 && requestedSnapshot <= 1000
+    ? Math.floor(requestedSnapshot / 100) * 100
+    : 0;
   if (!name || name.length > 120) {
     return NextResponse.json({ error: "A valid civilization name is required." }, { status: 400 });
   }
@@ -100,12 +104,31 @@ export async function GET(request: NextRequest) {
   }
 
   if (!summary?.extract || !summary.title || !summary.fullurl) {
+    const sourceFilename = snapshot === 0 ? "world_bc1.geojson" : `world_${snapshot}.geojson`;
     return NextResponse.json(
       {
         name,
-        status: "unavailable",
-        message: "No sufficiently specific reference overview was found for this dataset label.",
-        sources: [],
+        status: "dataset-record",
+        title: name,
+        brief:
+          name === "Unrecorded region"
+            ? `This polygon appears without a usable historical label in the Historical Basemaps ${snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot. The app preserves the source geometry but does not infer an identity for it.`
+            : `${name} is recorded as a named polity, people, or cultural region in the Historical Basemaps ${snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot. The source does not provide enough feature-level bibliography to make a more specific claim here, so this entry is limited to the mapped record itself.`,
+        reviewedAt: null,
+        sources: [
+          {
+            title: `Historical Basemaps — ${sourceFilename}`,
+            publisher: "André Ourednik and contributors",
+            url: `https://github.com/aourednik/historical-basemaps/blob/master/geojson/${sourceFilename}`,
+            note: "Exact GeoJSON snapshot containing this mapped label and geometry.",
+          },
+          {
+            title: "Dataset methodology and limitations",
+            publisher: "Historical Basemaps",
+            url: "https://github.com/aourednik/historical-basemaps#readme",
+            note: "Field definitions, border-precision scale, conceptual limitations, and source credits.",
+          },
+        ],
       },
       { headers: { "Cache-Control": "public, max-age=3600" } },
     );
