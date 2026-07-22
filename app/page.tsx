@@ -34,6 +34,8 @@ type MapView = { x: number; y: number; width: number; height: number };
 const SNAPSHOTS = Array.from({ length: 11 }, (_, index) => index * 100);
 const MAP_WIDTH = 1200;
 const MAP_HEIGHT = 560;
+const MAP_MIN_VIEW_WIDTH = 60;
+const CITY_ZOOM_THRESHOLD = 1.5;
 const SIDEBAR_DEFAULT = 360;
 const SIDEBAR_MIN = 320;
 const SIDEBAR_MAX = 620;
@@ -213,6 +215,7 @@ export default function Home() {
   const didPan = useRef(false);
   const snapshot = snapshotFor(year);
   const zoomLevel = MAP_WIDTH / mapView.width;
+  const citiesVisible = showCities && zoomLevel >= CITY_ZOOM_THRESHOLD;
 
   useEffect(() => () => {
     if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
@@ -327,13 +330,9 @@ export default function Home() {
 
   const projection = useMemo(
     () =>
-      geoEquirectangular().fitExtent(
-        [
-          [20, 18],
-          [MAP_WIDTH - 20, MAP_HEIGHT - 18],
-        ],
-        { type: "Sphere" },
-      ),
+      geoEquirectangular()
+        .scale(MAP_WIDTH / (2 * Math.PI))
+        .translate([MAP_WIDTH / 2, MAP_HEIGHT / 2]),
     [],
   );
   const path = useMemo(() => geoPath(projection), [projection]);
@@ -466,7 +465,7 @@ export default function Home() {
 
   const zoomMap = useCallback((factor: number, clientX?: number, clientY?: number) => {
     setMapView((current) => {
-      const nextWidth = Math.max(190, Math.min(MAP_WIDTH, current.width * factor));
+      const nextWidth = Math.max(MAP_MIN_VIEW_WIDTH, Math.min(MAP_WIDTH, current.width * factor));
       const nextHeight = nextWidth * (MAP_HEIGHT / MAP_WIDTH);
       const rect = svgRef.current?.getBoundingClientRect();
       const anchorX = rect && clientX !== undefined
@@ -526,8 +525,8 @@ export default function Home() {
               </div>
               <div className="zoom-controls" aria-label="Map zoom controls">
                 <span>{zoomLevel.toFixed(1)}×</span>
-                <button onClick={() => zoomMap(0.68)} aria-label="Zoom in">＋</button>
-                <button onClick={() => zoomMap(1.47)} aria-label="Zoom out">−</button>
+                <button onClick={() => zoomMap(0.58)} aria-label="Zoom in" disabled={mapView.width <= MAP_MIN_VIEW_WIDTH + 0.01}>＋</button>
+                <button onClick={() => zoomMap(1.72)} aria-label="Zoom out" disabled={zoomLevel <= 1.001}>−</button>
                 <button onClick={resetMapView} aria-label="Reset map view">↺</button>
               </div>
             </div>
@@ -539,6 +538,7 @@ export default function Home() {
             <svg
               ref={svgRef}
               viewBox={`${mapView.x} ${mapView.y} ${mapView.width} ${mapView.height}`}
+              preserveAspectRatio="none"
               role="img"
               className={isPanning ? "is-panning" : ""}
               aria-label={`World civilizations represented by the ${snapshot} CE historical snapshot`}
@@ -641,11 +641,11 @@ export default function Home() {
                     </text>
                   ))}
                 </g>
-                {showCities && (
+                {citiesVisible && (
                   <g className="city-layer">
                     {projectedCities.map(({ city, point }) => {
                       const active = activeSelectedCity?.id === city.id;
-                      const showCityLabel = zoomLevel >= 1.3 || active;
+                      const labelWidth = Math.max(34, city.name.length * 5.4);
                       return (
                         <g
                           key={city.id}
@@ -667,17 +667,23 @@ export default function Home() {
                           onMouseMove={(event) => setTooltip({ name: `${city.name} · ${city.prominence}`, x: event.clientX, y: event.clientY })}
                           onMouseLeave={() => setTooltip(null)}
                         >
+                          <rect
+                            className="city-hitbox"
+                            x={-10 / zoomLevel}
+                            y={-19 / zoomLevel}
+                            width={(labelWidth + 18) / zoomLevel}
+                            height={26 / zoomLevel}
+                            rx={4 / zoomLevel}
+                          />
                           <circle className="city-halo" r={active ? 8 / zoomLevel : 6 / zoomLevel} />
                           <circle className="city-dot" r={active ? 3.4 / zoomLevel : 2.5 / zoomLevel} />
-                          {showCityLabel && (
-                            <text
-                              x={5 / zoomLevel}
-                              y={-5 / zoomLevel}
-                              style={{ fontSize: `${8.5 / zoomLevel}px`, strokeWidth: `${2.5 / zoomLevel}px` }}
-                            >
-                              {city.name}
-                            </text>
-                          )}
+                          <text
+                            x={5 / zoomLevel}
+                            y={-5 / zoomLevel}
+                            style={{ fontSize: `${8.5 / zoomLevel}px`, strokeWidth: `${2.5 / zoomLevel}px` }}
+                          >
+                            {city.name}
+                          </text>
                         </g>
                       );
                     })}
@@ -686,7 +692,7 @@ export default function Home() {
               </g>
             </svg>
             {tooltip && <div className="tooltip" style={{ left: tooltip.x + 14, top: tooltip.y + 14 }}>{tooltip.name}</div>}
-            <div className="map-legend"><i /> Historical boundaries are approximate {showCities && <><b /> {visibleCities.length} important cities</>}<em>Terrain · Natural Earth II</em><span>Scroll to zoom · drag to pan · click to inspect</span></div>
+            <div className="map-legend"><i /> Historical boundaries are approximate {showCities && <><b /> {citiesVisible ? `${visibleCities.length} important cities` : `Cities appear at ${CITY_ZOOM_THRESHOLD.toFixed(1)}×`}</>}<em>Terrain · Natural Earth II</em><span>Scroll to zoom · drag to pan · click to inspect</span></div>
           </div>
 
           <div className="timeline">

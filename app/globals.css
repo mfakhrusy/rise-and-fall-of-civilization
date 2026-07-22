@@ -51,6 +51,7 @@ h1 em { color: var(--coral); font-weight: 600; }
 .zoom-controls > span { min-width: 42px; padding: 0 8px; color: #606761; font-size: 9px; text-align: center; }
 .zoom-controls button { width: 34px; height: 32px; border: 0; background: transparent; cursor: pointer; font-size: 17px; }
 .zoom-controls button + button { border-left: 1px solid var(--line); }
+.zoom-controls button:disabled { color: #a9ada8; cursor: default; background: rgba(24,32,31,.035); }
 .map-stage { position: relative; flex: 1; min-height: 0; margin: 0 12px; overflow: hidden; border-radius: 16px; background: #07191f; }
 .map-stage svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; shape-rendering: geometricPrecision; }
 .map-stage svg.is-panning { cursor: grabbing; }
@@ -68,6 +69,7 @@ h1 em { color: var(--coral); font-weight: 600; }
 .civilization-labels text.selected { fill: #fff4c6; }
 .city-layer { isolation: isolate; }
 .city-marker { cursor: pointer; outline: none; }
+.city-marker .city-hitbox { fill: transparent; stroke: none; pointer-events: all; }
 .city-marker .city-halo { fill: rgba(255, 244, 198, .16); stroke: rgba(255, 244, 198, .52); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .city-marker .city-dot { fill: #fff4c6; stroke: #102b30; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 .city-marker text { pointer-events: none; fill: #fff8e7; stroke: rgba(4,20,24,.95); paint-order: stroke fill; font-family: var(--font-dm-sans), sans-serif; font-weight: 700; letter-spacing: .03em; }
