@@ -498,11 +498,9 @@ export default function Home() {
     <main className="atlas-shell">
       <header className="topbar">
         <a className="brand" href="#map" aria-label="Chronicle Atlas home">
-          <span className="brand-mark">CA</span>
           <span>Chronicle Atlas</span>
         </a>
-        <div className="era-label"><span /> FIRST MILLENNIUM · 0—1000 CE</div>
-        <button className="method-link" onClick={() => setShowInfo(true)}>About & data</button>
+        <button className="method-link" onClick={() => setShowInfo(true)}>About</button>
       </header>
 
       <section
@@ -512,11 +510,10 @@ export default function Home() {
       >
         <div className="map-panel">
           <div className="map-toolbar">
-            <div>
-              <span className="tiny-label">YEAR</span>
-              <strong>{year.toLocaleString()} <small>CE</small></strong>
+            <div className="year-control">
+              <strong>{year.toLocaleString()} CE</strong>
+              <span>{snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot</span>
             </div>
-            <div className="snapshot-pill">Map snapshot · {snapshot === 0 ? "1 BCE" : `${snapshot} CE`}</div>
             <div className="map-actions">
               <div className="layer-controls" aria-label="Map layers">
                 <button className={showTerrain ? "active" : ""} onClick={() => setShowTerrain((value) => !value)} aria-pressed={showTerrain}>Terrain</button>
@@ -692,7 +689,10 @@ export default function Home() {
               </g>
             </svg>
             {tooltip && <div className="tooltip" style={{ left: tooltip.x + 14, top: tooltip.y + 14 }}>{tooltip.name}</div>}
-            <div className="map-legend"><i /> Historical boundaries are approximate {showCities && <><b /> {citiesVisible ? `${visibleCities.length} important cities` : `Cities appear at ${CITY_ZOOM_THRESHOLD.toFixed(1)}×`}</>}<em>Terrain · Natural Earth II</em><span>Scroll to zoom · drag to pan · click to inspect</span></div>
+            <div className="map-legend">
+              <span>Approximate historical boundaries</span>
+              {showCities && <span>{citiesVisible ? `${visibleCities.length} cities` : `Cities at ${CITY_ZOOM_THRESHOLD.toFixed(1)}×`}</span>}
+            </div>
           </div>
 
           <div className="timeline">
@@ -761,16 +761,15 @@ export default function Home() {
 
         <aside className="inspector">
           <div className="inspector-head">
-            <span className="tiny-label">CIVILIZATIONS IN SNAPSHOT</span>
+            <span>Mapped civilizations</span>
             <div className="inspector-head-actions">
-              <strong>{namedCivilizations.length}</strong>
+              <span className="civilization-count">{namedCivilizations.length}</span>
               <button onClick={toggleSidebarWidth} aria-label={sidebarWidth > 440 ? "Reset sidebar width" : "Expand sidebar"}>
                 {sidebarWidth > 440 ? "Reset" : "Widen"}
               </button>
             </div>
           </div>
-          <label className="search-box">
-            <span>⌕</span>
+          <label className="search-box" aria-label="Find a civilization">
             <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a civilization…" />
           </label>
           <div className="civilization-list">
@@ -784,7 +783,6 @@ export default function Home() {
           </div>
           {activeSelectedCity && (
             <div className="selection-card city-selection-card">
-              <div className="selection-accent city-accent" />
               <p className="tiny-label">SELECTED CITY</p>
               <h2>{activeSelectedCity.name}</h2>
               {activeSelectedCity.historicalName && activeSelectedCity.historicalName !== activeSelectedCity.name && <p className="city-historical-name">{activeSelectedCity.historicalName}</p>}
@@ -810,7 +808,6 @@ export default function Home() {
           )}
           {!activeSelectedCity && selected && (
             <div className="selection-card">
-              <div className="selection-accent" style={{ backgroundColor: colorFor(selected) }} />
               <p className="tiny-label">SELECTED CIVILIZATION</p>
               <h2>{selected}</h2>
               <div className={`status ${isSelectedActive ? "present" : "absent"}`}>
@@ -870,31 +867,23 @@ export default function Home() {
         <div className="info-backdrop" onMouseDown={() => setShowInfo(false)}>
           <aside className="info-drawer" role="dialog" aria-modal="true" aria-labelledby="info-title" onMouseDown={(event) => event.stopPropagation()}>
             <button className="drawer-close" onClick={() => setShowInfo(false)} aria-label="Close information">×</button>
-            <p className="eyebrow">DOCUMENTATION</p>
             <h2 id="info-title">About this atlas</h2>
-            <p className="drawer-lead">A living view of recorded civilizations and cultural regions across the first millennium.</p>
             <div className="info-section">
-              <span>01</span>
               <div><h3>How to read the map</h3><p>Choose any year from 0–1000 CE. Status updates immediately, while the colored geometry uses the latest available century snapshot at or before that year. Scroll or use +/− to zoom, drag to pan, then click a region or city to inspect it. Terrain, civilization labels, and important cities are independent layers and can be switched off from the map toolbar.</p></div>
             </div>
             <div className="info-section">
-              <span>02</span>
               <div><h3>A note on certainty</h3><p>Ancient borders overlap, shift, and are often debated. These shapes are historical orientation, not surveyed frontiers. Boundary confidence shown in the inspector comes from the source data.</p></div>
             </div>
             <div className="info-section">
-              <span>03</span>
               <div><h3>Source and license</h3><p><a href="https://github.com/aourednik/historical-basemaps" target="_blank" rel="noreferrer">Historical Basemaps by André Ourednik ↗</a>, licensed GPL-3.0, supplies the historical regions. The physical landscape is a performance-optimized edition of <a href="https://www.naturalearthdata.com/downloads/50m-raster-data/50m-natural-earth-2/" target="_blank" rel="noreferrer">Natural Earth II ↗</a>, whose raster and vector data are public domain. It is a geographic orientation layer, not evidence for a historical border.</p></div>
             </div>
             <div className="info-section">
-              <span>04</span>
               <div><h3>Research standard</h3><p>The app tries an exact Wikipedia match, corrected historical names, Wikipedia search, and Wikidata before falling back to the exact Historical Basemaps record. For Wikipedia overviews it resolves individual inline citations to their linked article, book, DOI, or archive; it never substitutes the article’s general References section. Sources from the lead or infobox that are not attached to the displayed paragraph are labeled as such. Interpretive boundary explanations remain clearly marked as inference.</p></div>
             </div>
             <div className="info-section">
-              <span>05</span>
               <div><h3>Why shapes remain uncertain</h3><p>The map source explicitly warns that ancient cultural areas can overlap and that modern polygon geometry is an imperfect representation of premodern authority. Its BORDERPRECISION field distinguishes approximate, moderately precise, and legally determined boundaries; this app preserves that distinction and links the exact snapshot used.</p></div>
             </div>
             <div className="info-section">
-              <span>06</span>
               <div><h3>City selection</h3><p>The city layer is a curated orientation aid, not a claim to show every important settlement. Markers cover influential capitals, ports, religious centers, trading hubs, and large urban or ceremonial sites. Each record links its supporting institutional or reference source; display dates describe the period when the place is useful as a major marker, not uninterrupted occupation.</p></div>
             </div>
             <p className="drawer-footnote">The 0 CE view uses the source’s 1 BCE snapshot because the historical calendar has no year zero.</p>
