@@ -2,6 +2,7 @@
 
 import { geoEquirectangular, geoGraticule10, geoPath } from "d3-geo";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HISTORICAL_CITIES, type HistoricalCity } from "./cities";
 
 type HistoryFeature = GeoJSON.Feature<GeoJSON.Geometry, Record<string, unknown>>;
 type HistoryCollection = GeoJSON.FeatureCollection<
@@ -189,6 +190,8 @@ export default function Home() {
   const [isPanning, setIsPanning] = useState(false);
   const [showTerrain, setShowTerrain] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
+  const [showCities, setShowCities] = useState(true);
+  const [selectedCity, setSelectedCity] = useState<HistoricalCity | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
@@ -218,12 +221,18 @@ export default function Home() {
   useEffect(() => {
     const maximumWidth = () => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, window.innerWidth - MAP_MIN_SCREEN_WIDTH));
     const storedWidth = Number(window.localStorage.getItem("chronicle-atlas-sidebar-width"));
+    let storedWidthFrame: number | null = null;
     if (Number.isFinite(storedWidth) && storedWidth >= SIDEBAR_MIN) {
-      setSidebarWidth(Math.min(storedWidth, maximumWidth()));
+      storedWidthFrame = window.requestAnimationFrame(() => {
+        setSidebarWidth(Math.min(storedWidth, maximumWidth()));
+      });
     }
     const keepMapVisible = () => setSidebarWidth((current) => Math.min(current, maximumWidth()));
     window.addEventListener("resize", keepMapVisible);
-    return () => window.removeEventListener("resize", keepMapVisible);
+    return () => {
+      if (storedWidthFrame !== null) window.cancelAnimationFrame(storedWidthFrame);
+      window.removeEventListener("resize", keepMapVisible);
+    };
   }, []);
 
   useEffect(() => {
@@ -283,35 +292,37 @@ export default function Home() {
   }, [isPlaying]);
 
   useEffect(() => {
-    if (!selected) {
-      setBrief(null);
-      return;
-    }
+    if (!selected) return;
 
     const controller = new AbortController();
-    setBriefLoading(true);
-    setBrief(null);
     const serverFallback = datasetBrief(selected, snapshot);
-    fetch(`/api/civilization?name=${encodeURIComponent(selected)}&snapshot=${snapshot}`, { signal: controller.signal })
-      .then((response) => response.json())
-      .then(async (data: CivilizationBrief) => {
-        if (data.status === "reference-overview" || selected === "Unrecorded region") return data;
-        try {
-          return await fetchWikidataBrief(selected, controller.signal);
-        } catch {
-          return data.status === "dataset-record" ? data : serverFallback;
-        }
-      })
-      .then((data: CivilizationBrief) => setBrief(data))
-      .catch((reason: Error) => {
-        if (reason.name !== "AbortError") {
-          setBrief(serverFallback);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setBriefLoading(false);
-      });
-    return () => controller.abort();
+    const briefFrame = window.requestAnimationFrame(() => {
+      setBriefLoading(true);
+      setBrief(null);
+      fetch(`/api/civilization?name=${encodeURIComponent(selected)}&snapshot=${snapshot}`, { signal: controller.signal })
+        .then((response) => response.json())
+        .then(async (data: CivilizationBrief) => {
+          if (data.status === "reference-overview" || selected === "Unrecorded region") return data;
+          try {
+            return await fetchWikidataBrief(selected, controller.signal);
+          } catch {
+            return data.status === "dataset-record" ? data : serverFallback;
+          }
+        })
+        .then((data: CivilizationBrief) => setBrief(data))
+        .catch((reason: Error) => {
+          if (reason.name !== "AbortError") {
+            setBrief(serverFallback);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setBriefLoading(false);
+        });
+    });
+    return () => {
+      window.cancelAnimationFrame(briefFrame);
+      controller.abort();
+    };
   }, [selected, snapshot]);
 
   const projection = useMemo(
@@ -364,6 +375,20 @@ export default function Home() {
     const selectedLabel = selected ? civilizationLabels.find((item) => item.name === selected) : null;
     return selectedLabel && !labels.includes(selectedLabel) ? [...labels, selectedLabel] : labels;
   }, [civilizationLabels, selected, showLabels, zoomLevel]);
+  const visibleCities = useMemo(
+    () => HISTORICAL_CITIES.filter((city) => year >= city.from && year <= city.to),
+    [year],
+  );
+  const projectedCities = useMemo(
+    () => visibleCities.flatMap((city) => {
+      const point = projection(city.coordinates);
+      return point ? [{ city, point }] : [];
+    }),
+    [projection, visibleCities],
+  );
+  const activeSelectedCity = selectedCity && year >= selectedCity.from && year <= selectedCity.to
+    ? selectedCity
+    : null;
 
   const namedCivilizations = useMemo(() => {
     if (!collection) return [];
@@ -412,8 +437,14 @@ export default function Home() {
   }, [representativeFeature]);
 
   const selectFeature = useCallback((feature: HistoryFeature) => {
+    setSelectedCity(null);
     setSelectedFeature(feature);
     setSelected(cleanName(feature) ?? featureLabel(feature));
+  }, []);
+
+  const selectCity = useCallback((city: HistoricalCity) => {
+    setSelectedCity(city);
+    setTooltip(null);
   }, []);
 
   const queuePanView = useCallback((view: MapView) => {
@@ -491,6 +522,7 @@ export default function Home() {
               <div className="layer-controls" aria-label="Map layers">
                 <button className={showTerrain ? "active" : ""} onClick={() => setShowTerrain((value) => !value)} aria-pressed={showTerrain}>Terrain</button>
                 <button className={showLabels ? "active" : ""} onClick={() => setShowLabels((value) => !value)} aria-pressed={showLabels}>Labels</button>
+                <button className={showCities ? "active" : ""} onClick={() => setShowCities((value) => !value)} aria-pressed={showCities}>Cities</button>
               </div>
               <div className="zoom-controls" aria-label="Map zoom controls">
                 <span>{zoomLevel.toFixed(1)}×</span>
@@ -609,10 +641,52 @@ export default function Home() {
                     </text>
                   ))}
                 </g>
+                {showCities && (
+                  <g className="city-layer">
+                    {projectedCities.map(({ city, point }) => {
+                      const active = activeSelectedCity?.id === city.id;
+                      const showCityLabel = zoomLevel >= 1.3 || active;
+                      return (
+                        <g
+                          key={city.id}
+                          className={`city-marker ${active ? "selected" : ""}`}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`${city.name}, ${city.prominence}`}
+                          transform={`translate(${point[0]} ${point[1]})`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (!didPan.current) selectCity(city);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              selectCity(city);
+                            }
+                          }}
+                          onMouseMove={(event) => setTooltip({ name: `${city.name} · ${city.prominence}`, x: event.clientX, y: event.clientY })}
+                          onMouseLeave={() => setTooltip(null)}
+                        >
+                          <circle className="city-halo" r={active ? 8 / zoomLevel : 6 / zoomLevel} />
+                          <circle className="city-dot" r={active ? 3.4 / zoomLevel : 2.5 / zoomLevel} />
+                          {showCityLabel && (
+                            <text
+                              x={5 / zoomLevel}
+                              y={-5 / zoomLevel}
+                              style={{ fontSize: `${8.5 / zoomLevel}px`, strokeWidth: `${2.5 / zoomLevel}px` }}
+                            >
+                              {city.name}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </g>
+                )}
               </g>
             </svg>
             {tooltip && <div className="tooltip" style={{ left: tooltip.x + 14, top: tooltip.y + 14 }}>{tooltip.name}</div>}
-            <div className="map-legend"><i /> Historical boundaries are approximate <em>Terrain · Natural Earth II</em><span>Scroll to zoom · drag to pan · click to inspect</span></div>
+            <div className="map-legend"><i /> Historical boundaries are approximate {showCities && <><b /> {visibleCities.length} important cities</>}<em>Terrain · Natural Earth II</em><span>Scroll to zoom · drag to pan · click to inspect</span></div>
           </div>
 
           <div className="timeline">
@@ -695,14 +769,40 @@ export default function Home() {
           </label>
           <div className="civilization-list">
             {visibleCivilizations.map(({ name, regions }) => (
-              <button key={name} className={selected === name ? "active" : ""} onClick={() => { setSelectedFeature(null); setSelected(name); }}>
+              <button key={name} className={!activeSelectedCity && selected === name ? "active" : ""} onClick={() => { setSelectedCity(null); setSelectedFeature(null); setSelected(name); }}>
                 <i style={{ backgroundColor: colorFor(name) }} />
                 <span>{name}<small>{regions > 1 ? `${regions} mapped regions` : "Mapped region"}</small></span>
                 <b>›</b>
               </button>
             ))}
           </div>
-          {selected && (
+          {activeSelectedCity && (
+            <div className="selection-card city-selection-card">
+              <div className="selection-accent city-accent" />
+              <p className="tiny-label">SELECTED CITY</p>
+              <h2>{activeSelectedCity.name}</h2>
+              {activeSelectedCity.historicalName && activeSelectedCity.historicalName !== activeSelectedCity.name && <p className="city-historical-name">{activeSelectedCity.historicalName}</p>}
+              <div className="status present"><i /> Shown at {year} CE</div>
+              <dl>
+                <div><dt>Historical role</dt><dd>{activeSelectedCity.prominence}</dd></div>
+                <div><dt>Atlas period</dt><dd>{activeSelectedCity.from}–{activeSelectedCity.to} CE</dd></div>
+                <div><dt>Coordinates</dt><dd>{Math.abs(activeSelectedCity.coordinates[1]).toFixed(2)}°{activeSelectedCity.coordinates[1] >= 0 ? "N" : "S"} · {Math.abs(activeSelectedCity.coordinates[0]).toFixed(2)}°{activeSelectedCity.coordinates[0] >= 0 ? "E" : "W"}</dd></div>
+              </dl>
+              <section className="research-brief">
+                <div className="research-heading"><span>WHY THIS CITY MATTERS</span><b>Source-backed</b></div>
+                <p className="brief-text">{activeSelectedCity.summary}</p>
+                <div className="source-list">
+                  <span>SOURCE & PROVENANCE</span>
+                  <a href={activeSelectedCity.source.url} target="_blank" rel="noreferrer">
+                    <strong>{activeSelectedCity.source.title} ↗</strong>
+                    <small>{activeSelectedCity.source.publisher} · {activeSelectedCity.source.note}</small>
+                  </a>
+                </div>
+                <p className="evidence-caveat">The marker identifies the documented urban or archaeological site. Its atlas period indicates prominence for orientation, not uninterrupted population or unchanged political status.</p>
+              </section>
+            </div>
+          )}
+          {!activeSelectedCity && selected && (
             <div className="selection-card">
               <div className="selection-accent" style={{ backgroundColor: colorFor(selected) }} />
               <p className="tiny-label">SELECTED CIVILIZATION</p>
@@ -769,7 +869,7 @@ export default function Home() {
             <p className="drawer-lead">A living view of recorded civilizations and cultural regions across the first millennium.</p>
             <div className="info-section">
               <span>01</span>
-              <div><h3>How to read the map</h3><p>Choose any year from 0–1000 CE. Status updates immediately, while the colored geometry uses the latest available century snapshot at or before that year. Scroll or use +/− to zoom, drag to pan, then click a region to inspect it. Terrain and civilization labels are independent layers and can be switched off from the map toolbar.</p></div>
+              <div><h3>How to read the map</h3><p>Choose any year from 0–1000 CE. Status updates immediately, while the colored geometry uses the latest available century snapshot at or before that year. Scroll or use +/− to zoom, drag to pan, then click a region or city to inspect it. Terrain, civilization labels, and important cities are independent layers and can be switched off from the map toolbar.</p></div>
             </div>
             <div className="info-section">
               <span>02</span>
@@ -786,6 +886,10 @@ export default function Home() {
             <div className="info-section">
               <span>05</span>
               <div><h3>Why shapes remain uncertain</h3><p>The map source explicitly warns that ancient cultural areas can overlap and that modern polygon geometry is an imperfect representation of premodern authority. Its BORDERPRECISION field distinguishes approximate, moderately precise, and legally determined boundaries; this app preserves that distinction and links the exact snapshot used.</p></div>
+            </div>
+            <div className="info-section">
+              <span>06</span>
+              <div><h3>City selection</h3><p>The city layer is a curated orientation aid, not a claim to show every important settlement. Markers cover influential capitals, ports, religious centers, trading hubs, and large urban or ceremonial sites. Each record links its supporting institutional or reference source; display dates describe the period when the place is useful as a major marker, not uninterrupted occupation.</p></div>
             </div>
             <p className="drawer-footnote">The 0 CE view uses the source’s 1 BCE snapshot because the historical calendar has no year zero.</p>
           </aside>
