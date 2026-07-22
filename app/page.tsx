@@ -202,6 +202,7 @@ export default function Home() {
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [detailHeight, setDetailHeight] = useState(DETAIL_DEFAULT);
   const [isResizingDetail, setIsResizingDetail] = useState(false);
+  const [mapTextScaleX, setMapTextScaleX] = useState(1);
   const [showInfo, setShowInfo] = useState(false);
   const [brief, setBrief] = useState<CivilizationBrief | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
@@ -227,6 +228,28 @@ export default function Home() {
 
   useEffect(() => () => {
     if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
+  }, []);
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+
+    const keepMapTextProportional = () => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const horizontalScale = rect.width / MAP_WIDTH;
+      const verticalScale = rect.height / MAP_HEIGHT;
+      const correction = Math.max(0.5, Math.min(2.5, verticalScale / horizontalScale));
+      setMapTextScaleX((current) => Math.abs(current - correction) < 0.001 ? current : correction);
+    };
+
+    const frame = window.requestAnimationFrame(keepMapTextProportional);
+    const observer = new ResizeObserver(keepMapTextProportional);
+    observer.observe(svg);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -571,6 +594,7 @@ export default function Home() {
               ref={svgRef}
               viewBox={`${mapView.x} ${mapView.y} ${mapView.width} ${mapView.height}`}
               preserveAspectRatio="none"
+              data-label-scale-x={mapTextScaleX.toFixed(4)}
               role="img"
               className={isPanning ? "is-panning" : ""}
               aria-label={`World civilizations represented by the ${snapshot} CE historical snapshot`}
@@ -666,6 +690,7 @@ export default function Home() {
                       key={name}
                       x={point[0]}
                       y={point[1]}
+                      transform={`translate(${point[0]} ${point[1]}) scale(${mapTextScaleX} 1) translate(${-point[0]} ${-point[1]})`}
                       className={selected === name ? "selected" : ""}
                       style={{ fontSize: `${10 / zoomLevel}px`, strokeWidth: `${2.8 / zoomLevel}px` }}
                     >
@@ -678,6 +703,8 @@ export default function Home() {
                     {projectedCities.map(({ city, point }) => {
                       const active = activeSelectedCity?.id === city.id;
                       const labelWidth = Math.max(34, city.name.length * 5.4);
+                      const cityLabelX = 5 / zoomLevel;
+                      const cityLabelY = -5 / zoomLevel;
                       return (
                         <g
                           key={city.id}
@@ -703,15 +730,16 @@ export default function Home() {
                             className="city-hitbox"
                             x={-10 / zoomLevel}
                             y={-19 / zoomLevel}
-                            width={(labelWidth + 18) / zoomLevel}
+                            width={(labelWidth * mapTextScaleX + 18) / zoomLevel}
                             height={26 / zoomLevel}
                             rx={4 / zoomLevel}
                           />
                           <circle className="city-halo" r={active ? 8 / zoomLevel : 6 / zoomLevel} />
                           <circle className="city-dot" r={active ? 3.4 / zoomLevel : 2.5 / zoomLevel} />
                           <text
-                            x={5 / zoomLevel}
-                            y={-5 / zoomLevel}
+                            x={cityLabelX}
+                            y={cityLabelY}
+                            transform={`translate(${cityLabelX} ${cityLabelY}) scale(${mapTextScaleX} 1) translate(${-cityLabelX} ${-cityLabelY})`}
                             style={{ fontSize: `${8.5 / zoomLevel}px`, strokeWidth: `${2.5 / zoomLevel}px` }}
                           >
                             {city.name}
