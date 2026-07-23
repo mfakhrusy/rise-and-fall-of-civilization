@@ -27,27 +27,22 @@ test("server-renders Chronicle Atlas as the primary interface", async () => {
   assert.doesNotMatch(html, /Your site is taking shape|react-loading-skeleton/);
 });
 
-test("ships adaptive vector basemaps instead of a stretched raster", async () => {
-  const [page, css, readme, packageJson, fastPath, detailedPath] = await Promise.all([
+test("ships the lightweight terrain raster", async () => {
+  const [page, css, readme, packageJson, terrain] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../public/data/README.md", import.meta.url), "utf8"),
     readFile(new URL("../package.json", import.meta.url), "utf8"),
-    readFile(new URL("../public/data/natural-earth-land-50m.path", import.meta.url), "utf8"),
-    readFile(new URL("../public/data/natural-earth-land-10m.path", import.meta.url), "utf8"),
+    readFile(new URL("../public/data/natural-earth-2.jpg", import.meta.url)),
   ]);
 
-  assert.match(page, /natural-earth-land-\$\{level\}\.path/);
-  assert.match(page, /VECTOR_DETAIL_ZOOM_THRESHOLD = 6/);
-  assert.match(page, /className="vector-land"/);
-  assert.doesNotMatch(page, /natural-earth-2\.jpg|<image/);
-  assert.match(css, /\.vector-land\s*\{/);
-  assert.match(readme, /lazily loads the 1:10m geometry/);
-  assert.match(packageJson, /"data:basemap": "node scripts\/build-vector-basemap\.mjs"/);
-  assert.match(fastPath, /^M/);
-  assert.match(detailedPath, /^M/);
-  assert.ok(fastPath.length > 500_000);
-  assert.ok(detailedPath.length > fastPath.length * 4);
+  assert.match(page, /href="\/data\/natural-earth-2\.jpg"/);
+  assert.match(page, /className="terrain-layer"/);
+  assert.doesNotMatch(page, /natural-earth-land|vector-land|VECTOR_DETAIL_ZOOM_THRESHOLD/);
+  assert.match(css, /\.terrain-layer\s*\{/);
+  assert.match(readme, /performance-optimized derivative/);
+  assert.doesNotMatch(packageJson, /data:basemap|topojson-client/);
+  assert.ok(terrain.length > 1_000_000);
 });
 
 test("persists the selected year in the URL without adding history entries", async () => {

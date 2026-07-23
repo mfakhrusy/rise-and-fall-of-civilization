@@ -8,12 +8,8 @@ collection and are distributed under GPL-3.0. See `LICENSE-GPL-3.0.txt`.
 calendar has no year zero. The remaining files are century snapshots from
 100 CE through 1000 CE.
 
-`natural-earth-land-50m.path` and `natural-earth-land-10m.path` are projected
-SVG path editions of [Natural Earth](https://www.naturalearthdata.com/) Admin 0
-land geometry generated from the
-[world-atlas](https://github.com/topojson/world-atlas) package. Natural Earth
-vector data are public domain. The app uses the 1:50m geometry at normal scale
-and lazily loads the 1:10m geometry at deep zoom, keeping coastlines sharp
-without loading raster map tiles or requiring a map-service token. Run
-`npm run data:basemap` to regenerate both vector assets from their published
-TopoJSON source.
+`natural-earth-2.jpg` is a 4,800 × 2,400 performance-optimized derivative of
+[Natural Earth II with shaded relief](https://www.naturalearthdata.com/downloads/50m-raster-data/50m-natural-earth-2/).
+Natural Earth raster and vector data are public domain. The original 10,800 ×
+5,400 TIFF was resized and JPEG-compressed for smooth browser interaction; it
+is used only as geographic context beneath the historical polygons.
