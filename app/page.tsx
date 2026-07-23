@@ -30,11 +30,13 @@ type CivilizationBrief = {
 };
 
 type MapView = { x: number; y: number; width: number; height: number };
+type VectorBasemapLevel = "50m" | "10m";
 
 const SNAPSHOTS = Array.from({ length: 11 }, (_, index) => index * 100);
 const MAP_WIDTH = 1200;
 const MAP_HEIGHT = 560;
 const MAP_MIN_VIEW_WIDTH = 60;
+const VECTOR_DETAIL_ZOOM_THRESHOLD = 6;
 const CITY_ZOOM_THRESHOLD = 1.5;
 const SIDEBAR_DEFAULT = 360;
 const SIDEBAR_MIN = 320;
@@ -184,6 +186,12 @@ const colorFor = (name: string | null) => {
 
 const snapshotFor = (year: number) => Math.min(1000, Math.floor(year / 100) * 100);
 
+async function fetchVectorLandPath(level: VectorBasemapLevel, signal: AbortSignal) {
+  const response = await fetch(`/data/natural-earth-land-${level}.path`, { signal });
+  if (!response.ok) throw new Error(`The ${level} vector basemap could not be loaded.`);
+  return response.text();
+}
+
 export default function Home() {
   const [year, setYear] = useState(0);
   const [collection, setCollection] = useState<HistoryCollection | null>(null);
@@ -197,6 +205,7 @@ export default function Home() {
   const [showTerrain, setShowTerrain] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
   const [showCities, setShowCities] = useState(true);
+  const [vectorLandPaths, setVectorLandPaths] = useState<Partial<Record<VectorBasemapLevel, string>>>({});
   const [selectedCity, setSelectedCity] = useState<HistoricalCity | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
@@ -227,6 +236,8 @@ export default function Home() {
   const snapshot = snapshotFor(year);
   const zoomLevel = MAP_WIDTH / mapView.width;
   const citiesVisible = showCities && zoomLevel >= CITY_ZOOM_THRESHOLD;
+  const detailedVectorLandPath = vectorLandPaths["10m"];
+  const needsDetailedBasemap = zoomLevel >= VECTOR_DETAIL_ZOOM_THRESHOLD;
 
   useEffect(() => () => {
     if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
@@ -254,6 +265,27 @@ export default function Home() {
       observer.disconnect();
     };
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchVectorLandPath("50m", controller.signal)
+      .then((landPath) => setVectorLandPaths((current) => ({ ...current, "50m": landPath })))
+      .catch((reason: Error) => {
+        if (reason.name !== "AbortError") console.error(reason);
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!needsDetailedBasemap || detailedVectorLandPath) return;
+    const controller = new AbortController();
+    fetchVectorLandPath("10m", controller.signal)
+      .then((landPath) => setVectorLandPaths((current) => ({ ...current, "10m": landPath })))
+      .catch((reason: Error) => {
+        if (reason.name !== "AbortError") console.error(reason);
+      });
+    return () => controller.abort();
+  }, [detailedVectorLandPath, needsDetailedBasemap]);
 
   useEffect(() => {
     const maximumWidth = () => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, window.innerWidth - MAP_MIN_SCREEN_WIDTH));
@@ -397,16 +429,8 @@ export default function Home() {
     [],
   );
   const path = useMemo(() => geoPath(projection), [projection]);
-  const terrainBounds = useMemo(() => {
-    const topLeft = projection([-180, 90]) ?? [0, 0];
-    const bottomRight = projection([180, -90]) ?? [MAP_WIDTH, MAP_HEIGHT];
-    return {
-      x: topLeft[0],
-      y: topLeft[1],
-      width: bottomRight[0] - topLeft[0],
-      height: bottomRight[1] - topLeft[1],
-    };
-  }, [projection]);
+  const activeVectorLevel: VectorBasemapLevel = needsDetailedBasemap && detailedVectorLandPath ? "10m" : "50m";
+  const vectorLandPath = vectorLandPaths[activeVectorLevel] ?? null;
   const renderedFeatures = useMemo(() => {
     if (!collection) return [];
     return collection.features.flatMap((feature, index) => {
@@ -686,19 +710,8 @@ export default function Home() {
               </defs>
               <rect width={MAP_WIDTH} height={MAP_HEIGHT} rx="22" fill="url(#ocean-glow)" />
               <g className="map-content">
-                {showTerrain && (
-                  <image
-                    className="terrain-layer"
-                    href="/data/natural-earth-2.jpg"
-                    x={terrainBounds.x}
-                    y={terrainBounds.y}
-                    width={terrainBounds.width}
-                    height={terrainBounds.height}
-                    preserveAspectRatio="none"
-                    clipPath="url(#world-clip)"
-                  />
-                )}
                 <path d={path({ type: "Sphere" }) ?? undefined} className="sphere" />
+                {showTerrain && vectorLandPath && <path d={vectorLandPath} className="vector-land" clipPath="url(#world-clip)" />}
                 <path d={path(geoGraticule10()) ?? undefined} className="graticule" />
                 {renderedFeatures.map(({ feature, index, d, name, label }) => {
                   const active = Boolean((name && selected === name) || selectedFeature === feature);
@@ -788,6 +801,7 @@ export default function Home() {
             {tooltip && <div className="tooltip" style={{ left: tooltip.x + 14, top: tooltip.y + 14 }}>{tooltip.name}</div>}
             <div className="map-legend">
               <span>Approximate historical boundaries</span>
+              {showTerrain && <span>Vector coastlines · {activeVectorLevel === "10m" ? "high detail" : "fast detail"}</span>}
               {showCities && <span>{citiesVisible ? `${visibleCities.length} cities` : `Cities at ${CITY_ZOOM_THRESHOLD.toFixed(1)}×`}</span>}
             </div>
           </div>
@@ -1030,7 +1044,7 @@ export default function Home() {
               <div><h3>A note on certainty</h3><p>Ancient borders overlap, shift, and are often debated. These shapes are historical orientation, not surveyed frontiers. Boundary confidence shown in the inspector comes from the source data.</p></div>
             </div>
             <div className="info-section">
-              <div><h3>Source and license</h3><p><a href="https://github.com/aourednik/historical-basemaps" target="_blank" rel="noreferrer">Historical Basemaps by André Ourednik ↗</a>, licensed GPL-3.0, supplies the historical regions. The physical landscape is a performance-optimized edition of <a href="https://www.naturalearthdata.com/downloads/50m-raster-data/50m-natural-earth-2/" target="_blank" rel="noreferrer">Natural Earth II ↗</a>, whose raster and vector data are public domain. It is a geographic orientation layer, not evidence for a historical border.</p></div>
+              <div><h3>Source and license</h3><p><a href="https://github.com/aourednik/historical-basemaps" target="_blank" rel="noreferrer">Historical Basemaps by André Ourednik ↗</a>, licensed GPL-3.0, supplies the historical regions. The scalable land and coastline layer comes from <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth ↗</a>, whose vector data are public domain. It switches from 1:50m to 1:10m geometry at deep zoom and is geographic orientation, not evidence for a historical border.</p></div>
             </div>
             <div className="info-section">
               <div><h3>Research standard</h3><p>The app tries an exact Wikipedia match, corrected historical names, Wikipedia search, and Wikidata before falling back to the exact Historical Basemaps record. For Wikipedia overviews it resolves individual inline citations to their linked article, book, DOI, or archive; it never substitutes the article’s general References section. Sources from the lead or infobox that are not attached to the displayed paragraph are labeled as such. Interpretive boundary explanations remain clearly marked as inference.</p></div>
