@@ -32,6 +32,9 @@ type CivilizationBrief = {
 type MapView = { x: number; y: number; width: number; height: number };
 type VectorBasemapLevel = "50m" | "10m";
 
+const YEAR_MIN = 0;
+const YEAR_MAX = 1000;
+const YEAR_STEP = 10;
 const SNAPSHOTS = Array.from({ length: 11 }, (_, index) => index * 100);
 const MAP_WIDTH = 1200;
 const MAP_HEIGHT = 560;
@@ -186,6 +189,14 @@ const colorFor = (name: string | null) => {
 
 const snapshotFor = (year: number) => Math.min(1000, Math.floor(year / 100) * 100);
 
+const yearFromUrl = (value: string | null) => {
+  if (value === null || value.trim() === "") return null;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return null;
+  const clamped = Math.max(YEAR_MIN, Math.min(YEAR_MAX, parsed));
+  return Math.round(clamped / YEAR_STEP) * YEAR_STEP;
+};
+
 async function fetchVectorLandPath(level: VectorBasemapLevel, signal: AbortSignal) {
   const response = await fetch(`/data/natural-earth-land-${level}.path`, { signal });
   if (!response.ok) throw new Error(`The ${level} vector basemap could not be loaded.`);
@@ -194,6 +205,7 @@ async function fetchVectorLandPath(level: VectorBasemapLevel, signal: AbortSigna
 
 export default function Home() {
   const [year, setYear] = useState(0);
+  const [hasRestoredYear, setHasRestoredYear] = useState(false);
   const [collection, setCollection] = useState<HistoryCollection | null>(null);
   const [historyIndex, setHistoryIndex] = useState<HistoryIndex | null>(null);
   const [selected, setSelected] = useState<string | null>("Roman Empire");
@@ -243,6 +255,22 @@ export default function Home() {
     if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
     if (infoCloseTimer.current !== null) window.clearTimeout(infoCloseTimer.current);
   }, []);
+
+  useEffect(() => {
+    const savedYear = yearFromUrl(new URLSearchParams(window.location.search).get("year"));
+    const frame = window.requestAnimationFrame(() => {
+      if (savedYear !== null) setYear(savedYear);
+      setHasRestoredYear(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (!hasRestoredYear) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("year", String(year));
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [hasRestoredYear, year]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -811,7 +839,7 @@ export default function Home() {
               {isPlaying ? "Ⅱ" : "▶"}
             </button>
             <div className="range-wrap">
-              <input aria-label="Year from 0 to 1000 CE" type="range" min="0" max="1000" step="10" value={year} onChange={(event) => setYear(Number(event.target.value))} />
+              <input aria-label="Year from 0 to 1000 CE" type="range" min={YEAR_MIN} max={YEAR_MAX} step={YEAR_STEP} value={year} onChange={(event) => setYear(Number(event.target.value))} />
               <div className="ticks">{SNAPSHOTS.map((value) => <span key={value}>{value}</span>)}</div>
             </div>
           </div>

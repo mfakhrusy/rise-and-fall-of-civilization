@@ -49,3 +49,11 @@ test("ships adaptive vector basemaps instead of a stretched raster", async () =>
   assert.ok(fastPath.length > 500_000);
   assert.ok(detailedPath.length > fastPath.length * 4);
 });
+
+test("persists the selected year in the URL without adding history entries", async () => {
+  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /yearFromUrl\(new URLSearchParams\(window\.location\.search\)\.get\("year"\)\)/);
+  assert.match(page, /url\.searchParams\.set\("year", String\(year\)\)/);
+  assert.match(page, /window\.history\.replaceState/);
+  assert.match(page, /if \(!hasRestoredYear\) return/);
+});
