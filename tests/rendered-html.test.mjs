@@ -27,20 +27,25 @@ test("server-renders Chronicle Atlas as the primary interface", async () => {
   assert.doesNotMatch(html, /Your site is taking shape|react-loading-skeleton/);
 });
 
-test("ships the lightweight terrain raster", async () => {
-  const [page, css, readme, packageJson, terrain] = await Promise.all([
+test("ships adaptive high-resolution terrain tiles with a lightweight fallback", async () => {
+  const [page, css, readme, packageJson, terrain, manifest] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../public/data/README.md", import.meta.url), "utf8"),
     readFile(new URL("../package.json", import.meta.url), "utf8"),
     readFile(new URL("../public/data/natural-earth-2.jpg", import.meta.url)),
+    readFile(new URL("../public/data/terrain/manifest.json", import.meta.url), "utf8"),
   ]);
 
   assert.match(page, /href="\/data\/natural-earth-2\.jpg"/);
   assert.match(page, /className="terrain-layer"/);
+  assert.match(page, /visibleTerrainTiles/);
+  assert.match(page, /\/data\/terrain\/\$\{level\.level\}/);
   assert.doesNotMatch(page, /natural-earth-land|vector-land|VECTOR_DETAIL_ZOOM_THRESHOLD/);
   assert.match(css, /\.terrain-layer\s*\{/);
-  assert.match(readme, /performance-optimized derivative/);
+  assert.match(readme, /local tile pyramid/);
+  assert.match(manifest, /"width": 21600/);
+  assert.match(manifest, /"license": "Public domain"/);
   assert.doesNotMatch(packageJson, /data:basemap|topojson-client/);
   assert.ok(terrain.length > 1_000_000);
 });
@@ -51,4 +56,71 @@ test("persists the selected year in the URL without adding history entries", asy
   assert.match(page, /url\.searchParams\.set\("year", String\(year\)\)/);
   assert.match(page, /window\.history\.replaceState/);
   assert.match(page, /if \(!hasRestoredYear\) return/);
+});
+
+test("loads coastline-polished history without overstating inland precision", async () => {
+  const [page, readme, polished] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../public/data/README.md", import.meta.url), "utf8"),
+    readFile(new URL("../public/data/polished/world_800.geojson", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(page, /\/data\/polished\/world_\$\{snapshot\}\.geojson/);
+  assert.match(page, /Refined coastlines · Approximate historical boundaries/);
+  assert.match(readme, /preserve those historical features\s+and inland boundaries/);
+  assert.match(polished, /"COAST_CLIPPED":true/);
+});
+
+test("focuses the map on civilizations selected from the sidebar", async () => {
+  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /const focusCivilization = useCallback/);
+  assert.match(page, /renderedFeatures\.filter\(\(item\) => item\.name === name\)/);
+  assert.match(page, /onClick=\{\(\) => focusCivilization\(name\)\}/);
+  assert.match(page, /MAP_FOCUS_MIN_VIEW_WIDTH/);
+});
+
+test("reveals crowded territory labels without requiring selection", async () => {
+  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /const \[hoveredTerritory, setHoveredTerritory\]/);
+  assert.match(page, /removeLabelCollisions/);
+  assert.match(page, /onMouseEnter=\{\(\) =>/);
+  assert.match(page, /onFocus=\{\(\) =>/);
+});
+
+test("coalesces continuous zoom without reconciling territory paths per wheel tick", async () => {
+  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  const zoomImplementation = page.slice(
+    page.indexOf("const flushZoomView"),
+    page.indexOf("const resetMapView"),
+  );
+
+  assert.match(zoomImplementation, /window\.requestAnimationFrame/);
+  assert.match(zoomImplementation, /window\.setTimeout\(flushZoomView, 120\)/);
+  assert.match(zoomImplementation, /pendingZoomView\.current \?\? mapViewRef\.current/);
+  assert.match(zoomImplementation, /mapContentRef\.current\.style\.willChange = "transform"/);
+  assert.match(zoomImplementation, /`matrix\(\$\{scale\}/);
+  assert.match(zoomImplementation, /queueZoomView\(\{ x, y, width: nextWidth, height: nextHeight \}\)/);
+  assert.doesNotMatch(
+    zoomImplementation.slice(zoomImplementation.indexOf("const zoomMap")),
+    /setMapView\(/,
+  );
+  assert.match(page, /const territoryElements = useMemo/);
+  assert.match(page, /\{territoryElements\}/);
+});
+
+test("keeps the map interface polished and keyboard-readable", async () => {
+  const [page, css, layout] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+    readFile(new URL("../app/layout.tsx", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(page, /aria-describedby="map-help"/);
+  assert.match(page, /Clear civilization search/);
+  assert.match(page, /No mapped civilization found/);
+  assert.match(page, /aria-pressed=/);
+  assert.match(css, /button:focus-visible/);
+  assert.match(css, /input\[type="range"\]::-webkit-slider-thumb/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.doesNotMatch(layout, /Cormorant/);
 });

@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
+// Dataset labels are primary-source identifiers, not necessarily canonical
+// Wikipedia titles. Explicit overrides are reviewable and prevent broad search
+// from silently choosing a similarly named modern place or unrelated polity.
 const TITLE_OVERRIDES: Record<string, string> = {
   Han: "Han dynasty",
   "Eastern Roman Empire": "Byzantine Empire",
@@ -44,6 +47,8 @@ type CitationSource = {
   note: string;
 };
 
+// Wikimedia asks API clients to identify themselves. These headers are not
+// authentication; they provide responsible contact/application attribution.
 const requestHeaders = {
   Accept: "application/json",
   "User-Agent": "ChronicleAtlas/1.0 (https://chronicle-atlas-first-millennium.mfakhrusy3.chatgpt.site)",
@@ -124,6 +129,10 @@ const absoluteCitationUrl = (href: string) => {
 };
 
 async function fetchLeadCitations(title: string, articleUrl: string): Promise<CitationSource[]> {
+  // We resolve the actual citations attached to the lead instead of linking to
+  // a generic #References section. The MediaWiki parse API returns controlled
+  // article HTML; the deliberately narrow parsing below is not a general HTML
+  // sanitizer and its output is never rendered as HTML.
   const query = new URLSearchParams({
     action: "parse",
     page: title,
@@ -166,6 +175,8 @@ async function fetchLeadCitations(title: string, articleUrl: string): Promise<Ci
     .slice(0, 24);
 
   const sources: CitationSource[] = [];
+  // The section-0 response sometimes references a note whose <li> lives only
+  // in the full article HTML. Load that larger response lazily and at most once.
   let fullArticleHtml: string | null | undefined;
   const loadFullArticleHtml = async () => {
     if (fullArticleHtml !== undefined) return fullArticleHtml;
@@ -254,7 +265,10 @@ export async function GET(request: NextRequest) {
   }
 
   if (!summary?.extract || !summary.title || !summary.fullurl) {
-    const sourceFilename = snapshot === 0 ? "world_bc1.geojson" : `world_${snapshot}.geojson`;
+    // The map itself is still a citable observation when encyclopedic lookup
+    // fails. Return the exact snapshot plus methodology rather than an
+    // "unavailable" state or an invented historical summary.
+    const sourceFilename = `world_${snapshot}.geojson`;
     return NextResponse.json(
       {
         name,
@@ -267,16 +281,22 @@ export async function GET(request: NextRequest) {
         reviewedAt: null,
         sources: [
           {
-            title: `Historical Basemaps — ${sourceFilename}`,
+            title: `Archived Historical Basemaps — ${sourceFilename}`,
             publisher: "André Ourednik and contributors",
-            url: `https://github.com/aourednik/historical-basemaps/blob/master/geojson/${sourceFilename}`,
-            note: "Exact GeoJSON snapshot containing this mapped label and geometry.",
+            url: `/data/${sourceFilename}`,
+            note: `Local immutable GeoJSON snapshot containing this mapped label and geometry${snapshot === 0 ? "; the source represents 1 BCE" : ""}.`,
           },
           {
-            title: "Dataset methodology and limitations",
-            publisher: "Historical Basemaps",
-            url: "https://github.com/aourednik/historical-basemaps#readme",
-            note: "Field definitions, border-precision scale, conceptual limitations, and source credits.",
+            title: "Local dataset methodology and provenance",
+            publisher: "Chronicle Atlas",
+            url: "/data/README.md",
+            note: "Locally archived snapshot convention, processing notes, licenses, and upstream attribution.",
+          },
+          {
+            title: "Archived GPL-3.0 dataset license",
+            publisher: "Free Software Foundation",
+            url: "/data/LICENSE-GPL-3.0.txt",
+            note: "Local copy of the license governing the included historical boundary data.",
           },
         ],
       },
@@ -289,6 +309,8 @@ export async function GET(request: NextRequest) {
     ? `${summary.fullurl}?oldid=${summary.revisions[0].revid}`
     : summary.fullurl;
 
+  // A permanent revision makes the displayed text and its citation context
+  // reproducible even after the live Wikipedia article changes.
   return NextResponse.json(
     {
       name,

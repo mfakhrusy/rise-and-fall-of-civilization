@@ -3,6 +3,18 @@
 import { geoEquirectangular, geoGraticule10, geoPath } from "d3-geo";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HISTORICAL_CITIES, type HistoricalCity } from "./cities";
+import {
+  ATLAS_YEAR_MAX,
+  ATLAS_YEAR_MIN,
+  ATLAS_YEAR_STEP,
+  fitViewToBounds,
+  type MapView,
+  mapViewportMetrics,
+  removeLabelCollisions,
+  snapshotForYear,
+  terrainLevelForZoom,
+  yearFromUrl,
+} from "./map-logic";
 
 type HistoryFeature = GeoJSON.Feature<GeoJSON.Geometry, Record<string, unknown>>;
 type HistoryCollection = GeoJSON.FeatureCollection<
@@ -29,15 +41,22 @@ type CivilizationBrief = {
   }>;
 };
 
-type MapView = { x: number; y: number; width: number; height: number };
-
-const YEAR_MIN = 0;
-const YEAR_MAX = 1000;
-const YEAR_STEP = 10;
 const SNAPSHOTS = Array.from({ length: 11 }, (_, index) => index * 100);
 const MAP_WIDTH = 1200;
 const MAP_HEIGHT = 560;
 const MAP_MIN_VIEW_WIDTH = 60;
+// Sidebar focus stops at 10× even though manual zoom reaches 20×. This keeps
+// some geographic context around islands and other very small territories.
+const MAP_FOCUS_MIN_VIEW_WIDTH = 120;
+const TERRAIN_TILE_SIZE = 512;
+const TERRAIN_TILE_OVERSCAN = 2;
+const TERRAIN_LEVELS = [
+  { level: 0, width: 1350, height: 675, columns: 3, rows: 2 },
+  { level: 1, width: 2700, height: 1350, columns: 6, rows: 3 },
+  { level: 2, width: 5400, height: 2700, columns: 11, rows: 6 },
+  { level: 3, width: 10800, height: 5400, columns: 22, rows: 11 },
+  { level: 4, width: 21600, height: 10800, columns: 43, rows: 22 },
+] as const;
 const CITY_ZOOM_THRESHOLD = 1.5;
 const SIDEBAR_DEFAULT = 360;
 const SIDEBAR_MIN = 320;
@@ -65,6 +84,9 @@ const FEATURE_COLORS = [
   "#e9c46a",
 ];
 
+// Historical Basemaps labels often use transliterations, abbreviations, or
+// umbrella names that are not canonical encyclopedia article titles. Keep
+// explicit mappings auditable rather than hiding fuzzy matching in the UI.
 const REFERENCE_TITLES: Record<string, string> = {
   Han: "Han dynasty",
   "Eastern Roman Empire": "Byzantine Empire",
@@ -95,6 +117,10 @@ const REFERENCE_TITLES: Record<string, string> = {
 };
 
 async function fetchWikidataBrief(name: string, signal: AbortSignal): Promise<CivilizationBrief> {
+  // This client-side fallback is intentionally modest: the server route can
+  // provide a cited overview, Wikidata can provide a structured identity, and
+  // datasetBrief is the guaranteed final provenance record. A failed knowledge
+  // lookup must never turn a mapped polygon into an unexplained "unavailable".
   const query = new URLSearchParams({
     origin: "*",
     action: "wbsearchentities",
@@ -123,7 +149,7 @@ async function fetchWikidataBrief(name: string, signal: AbortSignal): Promise<Ci
 }
 
 function datasetBrief(name: string, snapshot: number): CivilizationBrief {
-  const sourceFilename = snapshot === 0 ? "world_bc1.geojson" : `world_${snapshot}.geojson`;
+  const sourceFilename = `world_${snapshot}.geojson`;
   return {
     status: "dataset-record",
     title: name,
@@ -132,9 +158,9 @@ function datasetBrief(name: string, snapshot: number): CivilizationBrief {
         ? `This polygon appears without a usable historical label in the Historical Basemaps ${snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot. The app preserves the source geometry but does not infer an identity for it.`
         : `${name} is recorded as a mapped polity, people, or cultural region in the Historical Basemaps ${snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot. The dataset does not supply enough feature-level bibliography for a more specific claim, so this entry is deliberately limited to the mapped record.`,
     sources: [
-      { title: `Historical Basemaps — ${sourceFilename}`, publisher: "André Ourednik and contributors", url: `https://github.com/aourednik/historical-basemaps/blob/master/geojson/${sourceFilename}`, note: "Exact GeoJSON snapshot containing this label and geometry." },
-      { title: "Dataset methodology and limitations", publisher: "Historical Basemaps", url: "https://github.com/aourednik/historical-basemaps#readme", note: "Field definitions, border-confidence scale, conceptual limitations, and source credits." },
-      { title: "GPL-3.0 dataset license", publisher: "Historical Basemaps", url: "https://github.com/aourednik/historical-basemaps/blob/master/LICENSE", note: "License governing the included historical boundary data." },
+      { title: `Archived Historical Basemaps — ${sourceFilename}`, publisher: "André Ourednik and contributors", url: `/data/${sourceFilename}`, note: `Local immutable GeoJSON snapshot containing this label and geometry${snapshot === 0 ? "; the source represents 1 BCE" : ""}.` },
+      { title: "Local dataset methodology and provenance", publisher: "Chronicle Atlas", url: "/data/README.md", note: "Locally archived snapshot convention, processing notes, licenses, and upstream attribution." },
+      { title: "Archived GPL-3.0 dataset license", publisher: "Free Software Foundation", url: "/data/LICENSE-GPL-3.0.txt", note: "Local copy of the license governing the included historical boundary data." },
     ],
   };
 }
@@ -156,6 +182,9 @@ function inferenceFor(name: string, precision: string | null) {
 
 const cleanName = (feature: HistoryFeature) => {
   const properties = feature.properties ?? {};
+  // Group/color identity prefers the polity named by PARTOF over the local
+  // feature label. That is why several provinces can share one sidebar entry
+  // and one color while featureLabel still exposes the region-specific name.
   const candidate =
     properties.PARTOF ||
     properties.SUBJECTO ||
@@ -178,21 +207,13 @@ const featureLabel = (feature: HistoryFeature) => {
 
 const colorFor = (name: string | null) => {
   if (!name || name.toLowerCase() === "unclaimed") return "#465159";
+  // A stable string hash keeps a civilization's color consistent across
+  // snapshots without maintaining a fragile hand-authored color registry.
   let hash = 0;
   for (let index = 0; index < name.length; index += 1) {
     hash = (hash * 31 + name.charCodeAt(index)) >>> 0;
   }
   return FEATURE_COLORS[hash % FEATURE_COLORS.length];
-};
-
-const snapshotFor = (year: number) => Math.min(1000, Math.floor(year / 100) * 100);
-
-const yearFromUrl = (value: string | null) => {
-  if (value === null || value.trim() === "") return null;
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return null;
-  const clamped = Math.max(YEAR_MIN, Math.min(YEAR_MAX, parsed));
-  return Math.round(clamped / YEAR_STEP) * YEAR_STEP;
 };
 
 export default function Home() {
@@ -214,7 +235,6 @@ export default function Home() {
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [detailHeight, setDetailHeight] = useState(DETAIL_DEFAULT);
   const [isResizingDetail, setIsResizingDetail] = useState(false);
-  const [mapTextScaleX, setMapTextScaleX] = useState(1);
   const [showInfo, setShowInfo] = useState(false);
   const [isInfoClosing, setIsInfoClosing] = useState(false);
   const [brief, setBrief] = useState<CivilizationBrief | null>(null);
@@ -226,24 +246,47 @@ export default function Home() {
     x: number;
     y: number;
   } | null>(null);
+  const [hoveredTerritory, setHoveredTerritory] = useState<{
+    name: string;
+    point: [number, number];
+  } | null>(null);
   const cache = useRef(new Map<number, HistoryCollection>());
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const panStart = useRef<{ clientX: number; clientY: number; view: MapView } | null>(null);
+  const mapContentRef = useRef<SVGGElement | null>(null);
+  // React state is intentionally not the source of truth during an active
+  // gesture. This ref tracks the most recent visual view, including a pending
+  // wheel frame that has not yet been committed to React.
+  const mapViewRef = useRef<MapView>({ x: 0, y: 0, width: MAP_WIDTH, height: MAP_HEIGHT });
+  const panStart = useRef<{
+    clientX: number;
+    clientY: number;
+    unitsPerPixel: number;
+    view: MapView;
+  } | null>(null);
   const panFrame = useRef<number | null>(null);
   const pendingPanView = useRef<MapView | null>(null);
+  const zoomFrame = useRef<number | null>(null);
+  const zoomCommitTimer = useRef<number | null>(null);
+  const pendingZoomView = useRef<MapView | null>(null);
   const sidebarResizeStart = useRef<{ clientX: number; width: number } | null>(null);
   const detailResizeStart = useRef<{ clientY: number; height: number } | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
   const infoCloseTimer = useRef<number | null>(null);
   const didPan = useRef(false);
-  const snapshot = snapshotFor(year);
+  const snapshot = snapshotForYear(year);
   const zoomLevel = MAP_WIDTH / mapView.width;
   const citiesVisible = showCities && zoomLevel >= CITY_ZOOM_THRESHOLD;
 
   useEffect(() => () => {
     if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
+    if (zoomFrame.current !== null) window.cancelAnimationFrame(zoomFrame.current);
+    if (zoomCommitTimer.current !== null) window.clearTimeout(zoomCommitTimer.current);
     if (infoCloseTimer.current !== null) window.clearTimeout(infoCloseTimer.current);
   }, []);
+
+  useEffect(() => {
+    mapViewRef.current = mapView;
+  }, [mapView]);
 
   useEffect(() => {
     const savedYear = yearFromUrl(new URLSearchParams(window.location.search).get("year"));
@@ -256,32 +299,12 @@ export default function Home() {
 
   useEffect(() => {
     if (!hasRestoredYear) return;
+    // replaceState avoids adding a browser-history entry for every slider tick.
+    // The URL remains shareable/refresh-safe without making Back unusable.
     const url = new URL(window.location.href);
     url.searchParams.set("year", String(year));
     window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
   }, [hasRestoredYear, year]);
-
-  useEffect(() => {
-    const svg = svgRef.current;
-    if (!svg) return;
-
-    const keepMapTextProportional = () => {
-      const rect = svg.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      const horizontalScale = rect.width / MAP_WIDTH;
-      const verticalScale = rect.height / MAP_HEIGHT;
-      const correction = Math.max(0.5, Math.min(2.5, verticalScale / horizontalScale));
-      setMapTextScaleX((current) => Math.abs(current - correction) < 0.001 ? current : correction);
-    };
-
-    const frame = window.requestAnimationFrame(keepMapTextProportional);
-    const observer = new ResizeObserver(keepMapTextProportional);
-    observer.observe(svg);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, []);
 
   useEffect(() => {
     const maximumWidth = () => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, window.innerWidth - MAP_MIN_SCREEN_WIDTH));
@@ -349,7 +372,10 @@ export default function Home() {
 
     setLoading(true);
     setError(null);
-    fetch(`/data/world_${snapshot}.geojson`)
+    // Polished files only align coastal edges; they intentionally retain source
+    // identities, overlaps, and approximate inland boundaries. The cache avoids
+    // reparsing large century snapshots while a user scrubs back and forth.
+    fetch(`/data/polished/world_${snapshot}.geojson`)
       .then((response) => {
         if (!response.ok) throw new Error("Historical layer could not be loaded.");
         return response.json();
@@ -386,6 +412,10 @@ export default function Home() {
   useEffect(() => {
     if (!selected) return;
 
+    // The fallback chain guarantees a provenance-bearing result:
+    // cited Wikipedia lead -> Wikidata entity -> exact dataset snapshot.
+    // AbortController prevents a slow response for the prior selection from
+    // replacing the current civilization's inspector.
     const controller = new AbortController();
     const serverFallback = datasetBrief(selected, snapshot);
     const briefFrame = window.requestAnimationFrame(() => {
@@ -435,34 +465,118 @@ export default function Home() {
       height: bottomRight[1] - topLeft[1],
     };
   }, [projection]);
+  const visibleTerrainTiles = useMemo(() => {
+    // The terrain uses the same equirectangular world bounds as the SVG. A
+    // conventional Web-Mercator tile service would drift away from historical
+    // polygons, so this custom pyramid is intentionally selected and positioned
+    // in SVG user units.
+    const levelIndex = terrainLevelForZoom(zoomLevel, TERRAIN_LEVELS.length);
+    const level = TERRAIN_LEVELS[levelIndex];
+    const pixelLeft = ((mapView.x - terrainBounds.x) / terrainBounds.width) * level.width;
+    const pixelTop = ((mapView.y - terrainBounds.y) / terrainBounds.height) * level.height;
+    const pixelRight = ((mapView.x + mapView.width - terrainBounds.x) / terrainBounds.width) * level.width;
+    const pixelBottom = ((mapView.y + mapView.height - terrainBounds.y) / terrainBounds.height) * level.height;
+    const firstColumn = Math.max(0, Math.floor(pixelLeft / TERRAIN_TILE_SIZE) - TERRAIN_TILE_OVERSCAN);
+    const lastColumn = Math.min(
+      level.columns - 1,
+      Math.floor(Math.max(0, pixelRight - 0.001) / TERRAIN_TILE_SIZE) + TERRAIN_TILE_OVERSCAN,
+    );
+    const firstRow = Math.max(0, Math.floor(pixelTop / TERRAIN_TILE_SIZE) - TERRAIN_TILE_OVERSCAN);
+    const lastRow = Math.min(
+      level.rows - 1,
+      Math.floor(Math.max(0, pixelBottom - 0.001) / TERRAIN_TILE_SIZE) + TERRAIN_TILE_OVERSCAN,
+    );
+    // Overscan by two tiles so a quick drag does not reveal an empty seam while
+    // React mounts the newly visible edge. Only this small window is in the DOM.
+    const tiles = [];
+
+    for (let row = firstRow; row <= lastRow; row += 1) {
+      for (let column = firstColumn; column <= lastColumn; column += 1) {
+        const sourceX = column * TERRAIN_TILE_SIZE;
+        const sourceY = row * TERRAIN_TILE_SIZE;
+        const sourceWidth = Math.min(TERRAIN_TILE_SIZE, level.width - sourceX);
+        const sourceHeight = Math.min(TERRAIN_TILE_SIZE, level.height - sourceY);
+        tiles.push({
+          key: `${level.level}-${row}-${column}`,
+          href: `/data/terrain/${level.level}/${row}/${column}.jpg`,
+          x: terrainBounds.x + (sourceX / level.width) * terrainBounds.width,
+          y: terrainBounds.y + (sourceY / level.height) * terrainBounds.height,
+          width: (sourceWidth / level.width) * terrainBounds.width,
+          height: (sourceHeight / level.height) * terrainBounds.height,
+        });
+      }
+    }
+
+    return tiles;
+  }, [mapView, terrainBounds, zoomLevel]);
   const renderedFeatures = useMemo(() => {
     if (!collection) return [];
     return collection.features.flatMap((feature, index) => {
       const d = path(feature);
       if (!d) return [];
       const name = cleanName(feature);
-      return [{ feature, index, d, name, label: featureLabel(feature) }];
+      const point = path.centroid(feature);
+      return [{
+        feature,
+        index,
+        d,
+        name,
+        label: featureLabel(feature),
+        point: [point[0], point[1]] as [number, number],
+        area: path.area(feature),
+      }];
     });
   }, [collection, path]);
   const civilizationLabels = useMemo(() => {
-    const largestByName = new Map<string, { name: string; point: [number, number]; area: number }>();
-    for (const item of renderedFeatures) {
-      if (!item.name || item.name.toLowerCase() === "unclaimed") continue;
-      const area = path.area(item.feature);
-      const point = path.centroid(item.feature);
-      if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) continue;
-      const current = largestByName.get(item.name);
-      if (!current || area > current.area) largestByName.set(item.name, { name: item.name, point, area });
-    }
-    return [...largestByName.values()].sort((a, b) => b.area - a.area);
-  }, [path, renderedFeatures]);
+    return renderedFeatures.flatMap(({ name, point, area }) => {
+      if (!name || name.toLowerCase() === "unclaimed") return [];
+      if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) return [];
+      return [{ name, point, area }];
+    });
+  }, [renderedFeatures]);
   const visibleLabels = useMemo(() => {
-    if (!showLabels || zoomLevel < 1.35) return [];
-    const limit = zoomLevel >= 3 ? 42 : zoomLevel >= 2 ? 28 : 16;
-    const labels = civilizationLabels.slice(0, limit);
-    const selectedLabel = selected ? civilizationLabels.find((item) => item.name === selected) : null;
-    return selectedLabel && !labels.includes(selectedLabel) ? [...labels, selectedLabel] : labels;
-  }, [civilizationLabels, selected, showLabels, zoomLevel]);
+    if (!showLabels) return [];
+    // Labels are chosen from the current viewport, not from one global list.
+    // This matters for civilizations with several disconnected pieces: a small
+    // visible province should not lose its name merely because the polity's
+    // largest polygon is off-screen.
+    const withinView = ({ point }: { point: [number, number] }) =>
+      point[0] >= mapView.x &&
+      point[0] <= mapView.x + mapView.width &&
+      point[1] >= mapView.y &&
+      point[1] <= mapView.y + mapView.height;
+    const visibleByName = new Map<string, (typeof civilizationLabels)[number]>();
+    if (zoomLevel >= 1.35) {
+      for (const label of civilizationLabels) {
+        if (!withinView(label)) continue;
+        const current = visibleByName.get(label.name);
+        if (!current || label.area > current.area) visibleByName.set(label.name, label);
+      }
+    }
+    const candidates = [...visibleByName.values()];
+
+    if (hoveredTerritory && withinView(hoveredTerritory)) {
+      const existing = candidates.findIndex((item) => item.name === hoveredTerritory.name);
+      const hoveredLabel = {
+        name: hoveredTerritory.name,
+        point: hoveredTerritory.point,
+        area: existing >= 0 ? candidates[existing].area : Number.MAX_SAFE_INTEGER,
+      };
+      if (existing >= 0) candidates.splice(existing, 1);
+      candidates.push(hoveredLabel);
+    }
+
+    candidates.sort((a, b) => {
+      const priority = (item: { name: string }) =>
+        item.name === hoveredTerritory?.name ? 2 : item.name === selected ? 1 : 0;
+      return priority(b) - priority(a) || b.area - a.area;
+    });
+    return removeLabelCollisions(
+      candidates,
+      zoomLevel,
+      new Set([selected, hoveredTerritory?.name].filter((name): name is string => Boolean(name))),
+    );
+  }, [civilizationLabels, hoveredTerritory, mapView, selected, showLabels, zoomLevel]);
   const visibleCities = useMemo(
     () => HISTORICAL_CITIES.filter((city) => year >= city.from && year <= city.to),
     [year],
@@ -520,6 +634,7 @@ export default function Home() {
       recordedName: properties.NAME ? String(properties.NAME) : null,
       subject: properties.SUBJECTO ? String(properties.SUBJECTO) : null,
       partOf: properties.PARTOF ? String(properties.PARTOF) : null,
+      coastlineFit: properties.COAST_CLIPPED === true ? "Natural Earth 1:10m refined" : "Original source geometry",
       featureSources: [...new Set(featureSources)],
     };
   }, [representativeFeature]);
@@ -535,44 +650,176 @@ export default function Home() {
     setTooltip(null);
   }, []);
 
+  /**
+   * Cancels an in-flight wheel gesture and makes a programmatic view change
+   * authoritative immediately. Sidebar focus and reset use this so a delayed
+   * wheel commit can never overwrite their destination.
+   */
+  const setMapViewImmediately = useCallback((view: MapView) => {
+    if (zoomFrame.current !== null) window.cancelAnimationFrame(zoomFrame.current);
+    if (zoomCommitTimer.current !== null) window.clearTimeout(zoomCommitTimer.current);
+    zoomFrame.current = null;
+    zoomCommitTimer.current = null;
+    pendingZoomView.current = null;
+    mapViewRef.current = view;
+    if (mapContentRef.current) {
+      mapContentRef.current.style.transform = "";
+      mapContentRef.current.style.willChange = "";
+    }
+    if (svgRef.current) {
+      svgRef.current.setAttribute("viewBox", `${view.x} ${view.y} ${view.width} ${view.height}`);
+    }
+    setMapView(view);
+  }, []);
+
+  const focusCivilization = useCallback((name: string) => {
+    // A civilization may have several disconnected regions. Focusing only the
+    // first feature made empires and cultural zones appear arbitrarily cropped,
+    // so the target view is computed from their combined projected bounds.
+    const matchingFeatures = renderedFeatures.filter((item) => item.name === name);
+    if (!matchingFeatures.length) return;
+
+    let west = Infinity;
+    let north = Infinity;
+    let east = -Infinity;
+    let south = -Infinity;
+    for (const item of matchingFeatures) {
+      const [[featureWest, featureNorth], [featureEast, featureSouth]] = path.bounds(item.feature);
+      west = Math.min(west, featureWest);
+      north = Math.min(north, featureNorth);
+      east = Math.max(east, featureEast);
+      south = Math.max(south, featureSouth);
+    }
+    if (![west, north, east, south].every(Number.isFinite)) return;
+
+    setSelectedCity(null);
+    setSelectedFeature(null);
+    setSelected(name);
+    setTooltip(null);
+    setMapViewImmediately(fitViewToBounds(
+      [west, north, east, south],
+      {
+        mapWidth: MAP_WIDTH,
+        mapHeight: MAP_HEIGHT,
+        minimumWidth: MAP_FOCUS_MIN_VIEW_WIDTH,
+        padding: 1.45,
+      },
+    ));
+  }, [path, renderedFeatures, setMapViewImmediately]);
+
+  // Panning deliberately mutates only the SVG viewBox during the gesture.
+  // Putting `setMapView` in every pointermove frame makes React reconcile more
+  // than a hundred high-detail paths and was the primary source of drag lag.
+  // State is committed once in `flushPanView` so the declarative model remains
+  // authoritative after pointer release or cancellation.
   const queuePanView = useCallback((view: MapView) => {
     pendingPanView.current = view;
+    mapViewRef.current = view;
     if (panFrame.current !== null) return;
     panFrame.current = window.requestAnimationFrame(() => {
-      if (pendingPanView.current) setMapView(pendingPanView.current);
-      pendingPanView.current = null;
+      const nextView = pendingPanView.current;
+      if (nextView && svgRef.current) {
+        svgRef.current.setAttribute("viewBox", `${nextView.x} ${nextView.y} ${nextView.width} ${nextView.height}`);
+      }
       panFrame.current = null;
     });
   }, []);
 
   const flushPanView = useCallback(() => {
     if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
-    if (pendingPanView.current) setMapView(pendingPanView.current);
+    const nextView = pendingPanView.current;
+    if (nextView) {
+      if (svgRef.current) {
+        svgRef.current.setAttribute("viewBox", `${nextView.x} ${nextView.y} ${nextView.width} ${nextView.height}`);
+      }
+      mapViewRef.current = nextView;
+      setMapView(nextView);
+    }
     pendingPanView.current = null;
     panFrame.current = null;
   }, []);
 
-  const zoomMap = useCallback((factor: number, clientX?: number, clientY?: number) => {
-    setMapView((current) => {
-      const nextWidth = Math.max(MAP_MIN_VIEW_WIDTH, Math.min(MAP_WIDTH, current.width * factor));
-      const nextHeight = nextWidth * (MAP_HEIGHT / MAP_WIDTH);
-      const rect = svgRef.current?.getBoundingClientRect();
-      const anchorX = rect && clientX !== undefined
-        ? current.x + ((clientX - rect.left) / rect.width) * current.width
-        : current.x + current.width / 2;
-      const anchorY = rect && clientY !== undefined
-        ? current.y + ((clientY - rect.top) / rect.height) * current.height
-        : current.y + current.height / 2;
-      const widthRatio = nextWidth / current.width;
-      const x = Math.max(0, Math.min(MAP_WIDTH - nextWidth, anchorX - (anchorX - current.x) * widthRatio));
-      const y = Math.max(0, Math.min(MAP_HEIGHT - nextHeight, anchorY - (anchorY - current.y) * widthRatio));
-      return { x, y, width: nextWidth, height: nextHeight };
-    });
+  /**
+   * Commits the last imperatively drawn wheel view to React.
+   *
+   * During continuous wheel input, committing `mapView` on every event makes
+   * React revisit the territory layer and recompute terrain/label visibility.
+   * The SVG can zoom smoothly by changing only its viewBox; expensive derived
+   * work is deferred until 120 ms after the final wheel event.
+   */
+  const flushZoomView = useCallback(() => {
+    if (zoomFrame.current !== null) window.cancelAnimationFrame(zoomFrame.current);
+    if (zoomCommitTimer.current !== null) window.clearTimeout(zoomCommitTimer.current);
+    const nextView = pendingZoomView.current;
+    if (nextView) {
+      // Apply the exact vector view and remove the temporary composited
+      // transform in one JavaScript task, so there is no intermediate flash.
+      if (svgRef.current) {
+        svgRef.current.setAttribute("viewBox", `${nextView.x} ${nextView.y} ${nextView.width} ${nextView.height}`);
+      }
+      if (mapContentRef.current) {
+        mapContentRef.current.style.transform = "";
+        mapContentRef.current.style.willChange = "";
+      }
+      mapViewRef.current = nextView;
+      setMapView(nextView);
+    }
+    pendingZoomView.current = null;
+    zoomFrame.current = null;
+    zoomCommitTimer.current = null;
   }, []);
 
+  const queueZoomView = useCallback((view: MapView) => {
+    pendingZoomView.current = view;
+    mapViewRef.current = view;
+
+    // Trackpads can emit wheel events much faster than the display refreshes.
+    // One composited transform per animation frame is sufficient and drops
+    // redundant intermediate views without re-rasterizing every SVG path.
+    if (zoomFrame.current === null) {
+      zoomFrame.current = window.requestAnimationFrame(() => {
+        const nextView = pendingZoomView.current;
+        if (nextView && mapContentRef.current) {
+          // The SVG keeps rendering the last committed viewBox while its single
+          // content group is scaled/translated. This is much cheaper than
+          // asking the renderer to retessellate hundreds of vector paths.
+          const committed = mapView;
+          const scale = committed.width / nextView.width;
+          const translateX = committed.x - scale * nextView.x;
+          const translateY = committed.y - scale * nextView.y;
+          mapContentRef.current.style.willChange = "transform";
+          mapContentRef.current.style.transform =
+            `matrix(${scale}, 0, 0, ${scale}, ${translateX}, ${translateY})`;
+        }
+        zoomFrame.current = null;
+      });
+    }
+
+    if (zoomCommitTimer.current !== null) window.clearTimeout(zoomCommitTimer.current);
+    zoomCommitTimer.current = window.setTimeout(flushZoomView, 120);
+  }, [flushZoomView, mapView]);
+
+  const zoomMap = useCallback((factor: number, clientX?: number, clientY?: number) => {
+    const current = pendingZoomView.current ?? mapViewRef.current;
+    const nextWidth = Math.max(MAP_MIN_VIEW_WIDTH, Math.min(MAP_WIDTH, current.width * factor));
+    const nextHeight = nextWidth * (MAP_HEIGHT / MAP_WIDTH);
+    const rect = svgRef.current?.getBoundingClientRect();
+    const viewport = rect ? mapViewportMetrics(rect, current) : null;
+    const anchorX = rect && viewport && clientX !== undefined
+      ? current.x + Math.max(0, Math.min(current.width, (clientX - rect.left - viewport.offsetX) / viewport.scale))
+      : current.x + current.width / 2;
+    const anchorY = rect && viewport && clientY !== undefined
+      ? current.y + Math.max(0, Math.min(current.height, (clientY - rect.top - viewport.offsetY) / viewport.scale))
+      : current.y + current.height / 2;
+    const widthRatio = nextWidth / current.width;
+    const x = Math.max(0, Math.min(MAP_WIDTH - nextWidth, anchorX - (anchorX - current.x) * widthRatio));
+    const y = Math.max(0, Math.min(MAP_HEIGHT - nextHeight, anchorY - (anchorY - current.y) * widthRatio));
+    queueZoomView({ x, y, width: nextWidth, height: nextHeight });
+  }, [queueZoomView]);
+
   const resetMapView = useCallback(() => {
-    setMapView({ x: 0, y: 0, width: MAP_WIDTH, height: MAP_HEIGHT });
-  }, []);
+    setMapViewImmediately({ x: 0, y: 0, width: MAP_WIDTH, height: MAP_HEIGHT });
+  }, [setMapViewImmediately]);
 
   const constrainSidebarWidth = useCallback((width: number) => {
     const maximum = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, window.innerWidth - MAP_MIN_SCREEN_WIDTH));
@@ -613,6 +860,40 @@ export default function Home() {
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [closeInfo, showInfo]);
+
+  // Territory geometry and handlers do not depend on mapView. Keeping the
+  // ReactElement array stable lets React skip reconciling hundreds of detailed
+  // paths when a zoom commit only changes terrain, labels, and city sizing.
+  const territoryElements = useMemo(() => renderedFeatures.map(
+    ({ feature, index, d, name, label, point }) => {
+      const active = Boolean((name && selected === name) || selectedFeature === feature);
+      return (
+        <path
+          key={`${snapshot}-${index}`}
+          d={d}
+          fill={colorFor(name)}
+          className={`territory ${active ? "selected" : ""} ${name ? "named" : "unnamed clickable"}`}
+          tabIndex={0}
+          aria-label={name ? `${label}, part of ${name}` : label}
+          onClick={() => { if (!didPan.current) selectFeature(feature); }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") selectFeature(feature);
+          }}
+          onFocus={() => {
+            if (name) setHoveredTerritory({ name, point });
+          }}
+          onBlur={() => setHoveredTerritory(null)}
+          onMouseEnter={() => {
+            if (name) setHoveredTerritory({ name, point });
+          }}
+          onMouseLeave={() => setHoveredTerritory(null)}
+          onMouseMove={(event) => {
+            if (!didPan.current) setTooltip({ name: label, x: event.clientX, y: event.clientY });
+          }}
+        />
+      );
+    },
+  ), [renderedFeatures, selectFeature, selected, selectedFeature, snapshot]);
 
   return (
     <main className="atlas-shell">
@@ -655,34 +936,56 @@ export default function Home() {
             <svg
               ref={svgRef}
               viewBox={`${mapView.x} ${mapView.y} ${mapView.width} ${mapView.height}`}
-              preserveAspectRatio="none"
-              data-label-scale-x={mapTextScaleX.toFixed(4)}
+              preserveAspectRatio="xMidYMid meet"
               role="img"
               className={isPanning ? "is-panning" : ""}
               aria-label={`World civilizations represented by the ${snapshot} CE historical snapshot`}
-              onMouseLeave={() => setTooltip(null)}
+              aria-describedby="map-help"
+              onMouseLeave={() => {
+                setTooltip(null);
+                setHoveredTerritory(null);
+              }}
               onWheel={(event) => {
                 event.preventDefault();
                 zoomMap(event.deltaY < 0 ? 0.78 : 1.28, event.clientX, event.clientY);
               }}
               onPointerDown={(event) => {
-                if (event.button !== 0 || zoomLevel <= 1) return;
-                panStart.current = { clientX: event.clientX, clientY: event.clientY, view: mapView };
+                // A pointer gesture takes ownership from a wheel gesture. The
+                // pending visual view is committed once, then becomes the pan
+                // origin even if React has not painted that commit yet.
+                flushZoomView();
+                const currentView = mapViewRef.current;
+                if (event.button !== 0 || MAP_WIDTH / currentView.width <= 1) return;
+                // Record screen-to-SVG scale at gesture start. Recomputing it
+                // after the imperatively changed viewBox would make movement
+                // compound and cause the map to accelerate under the pointer.
+                const rect = event.currentTarget.getBoundingClientRect();
+                const viewport = mapViewportMetrics(rect, currentView);
+                panStart.current = {
+                  clientX: event.clientX,
+                  clientY: event.clientY,
+                  unitsPerPixel: 1 / viewport.scale,
+                  view: currentView,
+                };
                 didPan.current = false;
               }}
               onPointerMove={(event) => {
                 const start = panStart.current;
-                const rect = svgRef.current?.getBoundingClientRect();
-                if (!start || !rect || zoomLevel <= 1) return;
+                if (!start) return;
+                // Seven CSS pixels distinguish an intentional drag from the
+                // click used to select dense or very small territories.
                 const screenDistance = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY);
                 if (screenDistance < 7) return;
                 if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
                   event.currentTarget.setPointerCapture(event.pointerId);
                 }
-                didPan.current = true;
-                setIsPanning(true);
-                const deltaX = ((event.clientX - start.clientX) / rect.width) * start.view.width;
-                const deltaY = ((event.clientY - start.clientY) / rect.height) * start.view.height;
+                if (!didPan.current) {
+                  didPan.current = true;
+                  setTooltip(null);
+                  setIsPanning(true);
+                }
+                const deltaX = (event.clientX - start.clientX) * start.unitsPerPixel;
+                const deltaY = (event.clientY - start.clientY) * start.unitsPerPixel;
                 queuePanView({
                   ...start.view,
                   x: Math.max(0, Math.min(MAP_WIDTH - start.view.width, start.view.x - deltaX)),
@@ -696,6 +999,8 @@ export default function Home() {
                 flushPanView();
                 panStart.current = null;
                 setIsPanning(false);
+                // The native click follows pointerup. Clear on the next task so
+                // territory/city click handlers can suppress that drag-release.
                 window.setTimeout(() => { didPan.current = false; }, 0);
               }}
               onPointerCancel={() => {
@@ -713,47 +1018,42 @@ export default function Home() {
                 <clipPath id="world-clip"><path d={path({ type: "Sphere" }) ?? undefined} /></clipPath>
               </defs>
               <rect width={MAP_WIDTH} height={MAP_HEIGHT} rx="22" fill="url(#ocean-glow)" />
-              <g className="map-content">
+              <g ref={mapContentRef} className="map-content">
                 {showTerrain && (
-                  <image
-                    className="terrain-layer"
-                    href="/data/natural-earth-2.jpg"
-                    x={terrainBounds.x}
-                    y={terrainBounds.y}
-                    width={terrainBounds.width}
-                    height={terrainBounds.height}
-                    preserveAspectRatio="none"
-                    clipPath="url(#world-clip)"
-                  />
+                  <g className="terrain-layer" clipPath="url(#world-clip)" aria-hidden="true">
+                    <image
+                      className="terrain-fallback"
+                      href="/data/natural-earth-2.jpg"
+                      x={terrainBounds.x}
+                      y={terrainBounds.y}
+                      width={terrainBounds.width}
+                      height={terrainBounds.height}
+                      preserveAspectRatio="none"
+                    />
+                    {visibleTerrainTiles.map((tile) => (
+                      <image
+                        key={tile.key}
+                        className="terrain-tile"
+                        href={tile.href}
+                        x={tile.x}
+                        y={tile.y}
+                        width={tile.width}
+                        height={tile.height}
+                        preserveAspectRatio="none"
+                      />
+                    ))}
+                  </g>
                 )}
                 <path d={path({ type: "Sphere" }) ?? undefined} className="sphere" />
                 <path d={path(geoGraticule10()) ?? undefined} className="graticule" />
-                {renderedFeatures.map(({ feature, index, d, name, label }) => {
-                  const active = Boolean((name && selected === name) || selectedFeature === feature);
-                  return (
-                    <path
-                      key={`${snapshot}-${index}`}
-                      d={d}
-                      fill={colorFor(name)}
-                      className={`territory ${active ? "selected" : ""} ${name ? "named" : "unnamed clickable"}`}
-                      tabIndex={0}
-                      aria-label={name ? `${label}, part of ${name}` : label}
-                      onClick={() => { if (!didPan.current) selectFeature(feature); }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") selectFeature(feature);
-                      }}
-                      onMouseMove={(event) => setTooltip({ name: label, x: event.clientX, y: event.clientY })}
-                    />
-                  );
-                })}
+                {territoryElements}
                 <g className="civilization-labels" aria-hidden="true">
                   {visibleLabels.map(({ name, point }) => (
                     <text
                       key={name}
                       x={point[0]}
                       y={point[1]}
-                      transform={`translate(${point[0]} ${point[1]}) scale(${mapTextScaleX} 1) translate(${-point[0]} ${-point[1]})`}
-                      className={selected === name ? "selected" : ""}
+                      className={`${selected === name ? "selected" : ""} ${hoveredTerritory?.name === name ? "hovered" : ""}`}
                       style={{ fontSize: `${10 / zoomLevel}px`, strokeWidth: `${2.8 / zoomLevel}px` }}
                     >
                       {name}
@@ -785,14 +1085,19 @@ export default function Home() {
                               selectCity(city);
                             }
                           }}
-                          onMouseMove={(event) => setTooltip({ name: `${city.name} · ${city.prominence}`, x: event.clientX, y: event.clientY })}
+                          onMouseMove={(event) => {
+                            if (!didPan.current) setTooltip({ name: `${city.name} · ${city.prominence}`, x: event.clientX, y: event.clientY });
+                          }}
                           onMouseLeave={() => setTooltip(null)}
                         >
+                          {/* The transparent hitbox includes the full label;
+                              requiring a precise click on the dot was especially
+                              difficult on touch screens and crowded regions. */}
                           <rect
                             className="city-hitbox"
                             x={-10 / zoomLevel}
                             y={-19 / zoomLevel}
-                            width={(labelWidth * mapTextScaleX + 18) / zoomLevel}
+                            width={(labelWidth + 18) / zoomLevel}
                             height={26 / zoomLevel}
                             rx={4 / zoomLevel}
                           />
@@ -801,7 +1106,6 @@ export default function Home() {
                           <text
                             x={cityLabelX}
                             y={cityLabelY}
-                            transform={`translate(${cityLabelX} ${cityLabelY}) scale(${mapTextScaleX} 1) translate(${-cityLabelX} ${-cityLabelY})`}
                             style={{ fontSize: `${8.5 / zoomLevel}px`, strokeWidth: `${2.5 / zoomLevel}px` }}
                           >
                             {city.name}
@@ -813,11 +1117,13 @@ export default function Home() {
                 )}
               </g>
             </svg>
+            <p id="map-help" className="sr-only">Use the mouse wheel or zoom controls to zoom. Drag the map while zoomed in. Select a colored territory or city to inspect its evidence.</p>
             {tooltip && <div className="tooltip" style={{ left: tooltip.x + 14, top: tooltip.y + 14 }}>{tooltip.name}</div>}
             <div className="map-legend">
-              <span>Approximate historical boundaries</span>
+              <span>Refined coastlines · Approximate historical boundaries</span>
               {showCities && <span>{citiesVisible ? `${visibleCities.length} cities` : `Cities at ${CITY_ZOOM_THRESHOLD.toFixed(1)}×`}</span>}
             </div>
+            {zoomLevel <= 1.01 && <div className="map-hint" aria-hidden="true">Scroll to zoom · drag to explore</div>}
           </div>
 
           <div className="timeline">
@@ -825,7 +1131,7 @@ export default function Home() {
               {isPlaying ? "Ⅱ" : "▶"}
             </button>
             <div className="range-wrap">
-              <input aria-label="Year from 0 to 1000 CE" type="range" min={YEAR_MIN} max={YEAR_MAX} step={YEAR_STEP} value={year} onChange={(event) => setYear(Number(event.target.value))} />
+              <input aria-label="Year from 0 to 1000 CE" type="range" min={ATLAS_YEAR_MIN} max={ATLAS_YEAR_MAX} step={ATLAS_YEAR_STEP} value={year} onChange={(event) => setYear(Number(event.target.value))} />
               <div className="ticks">{SNAPSHOTS.map((value) => <span key={value}>{value}</span>)}</div>
             </div>
           </div>
@@ -900,15 +1206,30 @@ export default function Home() {
           </div>
           <label className="search-box" aria-label="Find a civilization">
             <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a civilization…" />
+            {search && (
+              <button type="button" onClick={() => setSearch("")} aria-label="Clear civilization search">×</button>
+            )}
           </label>
-          <div className="civilization-list">
+          <div className="civilization-list" aria-live="polite">
             {visibleCivilizations.map(({ name, regions }) => (
-              <button key={name} className={!activeSelectedCity && selected === name ? "active" : ""} onClick={() => { setSelectedCity(null); setSelectedFeature(null); setSelected(name); }}>
+              <button
+                key={name}
+                className={!activeSelectedCity && selected === name ? "active" : ""}
+                aria-pressed={!activeSelectedCity && selected === name}
+                onClick={() => focusCivilization(name)}
+              >
                 <i style={{ backgroundColor: colorFor(name) }} />
                 <span>{name}<small>{regions > 1 ? `${regions} mapped regions` : "Mapped region"}</small></span>
                 <b>›</b>
               </button>
             ))}
+            {visibleCivilizations.length === 0 && (
+              <div className="empty-search">
+                <strong>No mapped civilization found</strong>
+                <span>Try a shorter or alternate spelling.</span>
+                <button type="button" onClick={() => setSearch("")}>Clear search</button>
+              </div>
+            )}
           </div>
           {(activeSelectedCity || selected) && (
             <div
@@ -1007,6 +1328,7 @@ export default function Home() {
                   <div><span>Recorded label</span><strong>{featureMetadata.recordedName ?? selected}</strong></div>
                   <div><span>Subject / authority</span><strong>{featureMetadata.subject ?? "Not specified"}</strong></div>
                   <div><span>Part of</span><strong>{featureMetadata.partOf ?? "Not specified"}</strong></div>
+                  <div><span>Coastline fit</span><strong>{featureMetadata.coastlineFit}</strong></div>
                   <div><span>Mapped pieces</span><strong>{Math.max(1, selectedFeatures.length)}</strong></div>
                 </div>
                 <p className="evidence-caveat">This explanation is inferred from the entity type and the source’s precision field. Unless a feature-specific link appears below, the dataset does not document a polygon-by-polygon argument.</p>

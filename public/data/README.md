@@ -4,12 +4,25 @@ The `world_*.geojson` snapshots are from André Ourednik's
 [Historical Basemaps](https://github.com/aourednik/historical-basemaps)
 collection and are distributed under GPL-3.0. See `LICENSE-GPL-3.0.txt`.
 
+The `polished/world_*.geojson` snapshots preserve those historical features
+and inland boundaries while clipping their coast-facing edges to vendored
+copies of Natural Earth's public-domain 1:10m land, minor-island, and lake
+geometry. Their pinned revision and checksums are recorded in
+`vendor/natural-earth-vector/README.md`; generation requires no network
+connection. A 0.005°
+sub-pixel simplification keeps the browser payload manageable. Features that
+cannot be safely intersected retain their original geometry rather than being
+removed. Regenerate these files with `npm run data:polish`.
+
 `world_0.geojson` uses the source's 1 BCE snapshot because the historical
 calendar has no year zero. The remaining files are century snapshots from
 100 CE through 1000 CE.
 
-`natural-earth-2.jpg` is a 4,800 × 2,400 performance-optimized derivative of
-[Natural Earth II with shaded relief](https://www.naturalearthdata.com/downloads/50m-raster-data/50m-natural-earth-2/).
-Natural Earth raster and vector data are public domain. The original 10,800 ×
-5,400 TIFF was resized and JPEG-compressed for smooth browser interaction; it
-is used only as geographic context beneath the historical polygons.
+The terrain layer is a local tile pyramid derived from
+[Natural Earth II with Shaded Relief and Water](https://www.naturalearthdata.com/downloads/10m-raster-data/10m-natural-earth-2/).
+Natural Earth raster and vector data are public domain. Five JPEG resolution
+levels from 1,350 × 675 through 21,600 × 10,800 keep terrain crisp while the
+app loads only tiles near the visible viewport.
+
+`natural-earth-2.jpg` is retained as a 4,800 × 2,400 lightweight loading
+fallback beneath the tiles.

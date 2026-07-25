@@ -1,0 +1,44 @@
+{
+  "source": "Natural Earth II with Shaded Relief and Water",
+  "sourceUrl": "https://www.naturalearthdata.com/downloads/10m-raster-data/10m-natural-earth-2/",
+  "license": "Public domain",
+  "tileSize": 512,
+  "format": "jpg",
+  "levels": [
+    {
+      "level": 0,
+      "width": 1350,
+      "height": 675,
+      "columns": 3,
+      "rows": 2
+    },
+    {
+      "level": 1,
+      "width": 2700,
+      "height": 1350,
+      "columns": 6,
+      "rows": 3
+    },
+    {
+      "level": 2,
+      "width": 5400,
+      "height": 2700,
+      "columns": 11,
+      "rows": 6
+    },
+    {
+      "level": 3,
+      "width": 10800,
+      "height": 5400,
+      "columns": 22,
+      "rows": 11
+    },
+    {
+      "level": 4,
+      "width": 21600,
+      "height": 10800,
+      "columns": 43,
+      "rows": 22
+    }
+  ]
+}

@@ -15,8 +15,12 @@ export type HistoricalCity = {
   };
 };
 
-// A deliberately selective orientation layer, not a catalogue of every settlement.
-// `from` and `to` describe the period in which the place is useful as a major atlas marker.
+// A deliberately selective, source-backed orientation layer—not a catalogue of
+// every settlement and not evidence that omitted places were unimportant.
+// `from` and `to` describe the period in which the place is useful as a major
+// atlas marker; they must not be read as exact foundation/abandonment dates or
+// proof of uninterrupted occupation. Cities stay hidden until a zoom threshold
+// because a readable territorial overview is the primary map interaction.
 export const HISTORICAL_CITIES: HistoricalCity[] = [
   { id: "rome", name: "Rome", coordinates: [12.4964, 41.9028], from: 0, to: 1000, prominence: "Imperial capital and later papal center", summary: "Rome remained the symbolic center of the Roman world after imperial government shifted elsewhere and developed into the principal seat of the Latin Church.", source: { title: "Rome", publisher: "Encyclopaedia Britannica", url: "https://www.britannica.com/place/Rome", note: "Historical overview and location." } },
   { id: "constantinople", name: "Constantinople", historicalName: "Byzantion / Constantinople", coordinates: [28.9784, 41.0082], from: 330, to: 1000, prominence: "Capital of the Eastern Roman Empire", summary: "Constantine I inaugurated Constantinople as an imperial capital in 330. Its position on the Bosporus made it a political, commercial, and strategic center.", source: { title: "Constantinople", publisher: "Encyclopaedia Britannica", url: "https://www.britannica.com/place/Constantinople", note: "Foundation, imperial role, and location." } },
