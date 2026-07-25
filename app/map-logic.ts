@@ -21,8 +21,12 @@ export const ATLAS_YEAR_MIN = 0;
 export const ATLAS_YEAR_MAX = 1000;
 export const ATLAS_YEAR_STEP = 10;
 const WHEEL_LINE_HEIGHT = 16;
-const WHEEL_DELTA_LIMIT = 240;
-const WHEEL_ZOOM_SENSITIVITY = 0.0015;
+const WHEEL_DELTA_LIMIT = 220;
+// The initial continuous curve used 0.0015, which protected frame rate but
+// required too much wheel travel compared with the newly fast compositor pan.
+// This value restores roughly one-third zoom per conventional 100px mouse-wheel
+// tick while still making tiny trackpad deltas gradual instead of jumpy.
+const WHEEL_ZOOM_SENSITIVITY = 0.0028;
 
 /**
  * Converts the year URL parameter into a supported timeline value.
