@@ -665,8 +665,11 @@ export default function Home() {
    * wheel commit can never overwrite their destination.
    */
   const setMapViewImmediately = useCallback((view: MapView) => {
+    if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
     if (zoomFrame.current !== null) window.cancelAnimationFrame(zoomFrame.current);
     if (zoomCommitTimer.current !== null) window.clearTimeout(zoomCommitTimer.current);
+    panFrame.current = null;
+    pendingPanView.current = null;
     zoomFrame.current = null;
     zoomCommitTimer.current = null;
     pendingZoomView.current = null;
@@ -718,19 +721,21 @@ export default function Home() {
     ));
   }, [path, renderedFeatures, setMapViewImmediately]);
 
-  // Panning deliberately mutates only the SVG viewBox during the gesture.
-  // Putting `setMapView` in every pointermove frame makes React reconcile more
-  // than a hundred high-detail paths and was the primary source of drag lag.
-  // State is committed once in `flushPanView` so the declarative model remains
-  // authoritative after pointer release or cancellation.
+  // Panning uses a compositor transform while the pointer is down. Changing the
+  // SVG viewBox per frame makes the renderer repaint every detailed territory,
+  // terrain tile, label, and non-scaling stroke. A translation on the already
+  // promoted map group avoids that work; the exact vector viewBox is committed
+  // once in `flushPanView` after the pointer is released.
   const queuePanView = useCallback((view: MapView) => {
     pendingPanView.current = view;
     mapViewRef.current = view;
     if (panFrame.current !== null) return;
     panFrame.current = window.requestAnimationFrame(() => {
       const nextView = pendingPanView.current;
-      if (nextView && svgRef.current) {
-        svgRef.current.setAttribute("viewBox", `${nextView.x} ${nextView.y} ${nextView.width} ${nextView.height}`);
+      const baseView = panStart.current?.view;
+      if (nextView && baseView && mapContentRef.current) {
+        mapContentRef.current.style.transform =
+          `matrix(1, 0, 0, 1, ${baseView.x - nextView.x}, ${baseView.y - nextView.y})`;
       }
       panFrame.current = null;
     });
@@ -740,9 +745,12 @@ export default function Home() {
     if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
     const nextView = pendingPanView.current;
     if (nextView) {
+      // Swap from the temporary translated layer to the equivalent vector
+      // viewBox in one task so the settled map does not visibly jump.
       if (svgRef.current) {
         svgRef.current.setAttribute("viewBox", `${nextView.x} ${nextView.y} ${nextView.width} ${nextView.height}`);
       }
+      if (mapContentRef.current) mapContentRef.current.style.transform = "";
       mapViewRef.current = nextView;
       setMapView(nextView);
     }

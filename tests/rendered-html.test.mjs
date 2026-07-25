@@ -103,7 +103,7 @@ test("coalesces continuous zoom without reconciling territory paths per wheel ti
   assert.match(zoomImplementation, /wheelViewportRect\.current \?\?/);
   assert.match(zoomImplementation, /classList\.add\("is-zooming"\)/);
   assert.match(css, /\.map-content[\s\S]*will-change: transform/);
-  assert.match(css, /svg\.is-zooming \.civilization-labels/);
+  assert.match(css, /svg:is\(\.is-zooming, \.is-panning\) \.civilization-labels/);
   assert.match(zoomImplementation, /`matrix\(\$\{scale\}/);
   assert.match(zoomImplementation, /queueZoomView\(\{ x, y, width: nextWidth, height: nextHeight \}\)/);
   assert.doesNotMatch(
@@ -112,6 +112,27 @@ test("coalesces continuous zoom without reconciling territory paths per wheel ti
   );
   assert.match(page, /const territoryElements = useMemo/);
   assert.match(page, /\{territoryElements\}/);
+});
+
+test("pans through a composited translation and commits the vector view once", async () => {
+  const [page, css] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+  const panImplementation = page.slice(
+    page.indexOf("const queuePanView"),
+    page.indexOf("const flushZoomView"),
+  );
+
+  assert.match(panImplementation, /window\.requestAnimationFrame/);
+  assert.match(panImplementation, /mapContentRef\.current\.style\.transform/);
+  assert.match(panImplementation, /`matrix\(1, 0, 0, 1,/);
+  assert.match(panImplementation, /svgRef\.current\.setAttribute\("viewBox"/);
+  assert.doesNotMatch(
+    panImplementation.slice(0, panImplementation.indexOf("const flushPanView")),
+    /setAttribute\("viewBox"/,
+  );
+  assert.match(css, /svg:is\(\.is-zooming, \.is-panning\) \.civilization-labels/);
 });
 
 test("keeps the map interface polished and keyboard-readable", async () => {

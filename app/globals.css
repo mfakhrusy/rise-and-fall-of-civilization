@@ -58,7 +58,6 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .map-stage { position: relative; flex: 1; min-height: 0; margin: 0 8px; overflow: hidden; border: 1px solid rgba(7,25,31,.24); border-radius: 10px; background: #07191f; box-shadow: 0 1px 2px rgba(7,25,31,.08), 0 10px 28px rgba(7,25,31,.08); }
 .map-stage svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; shape-rendering: geometricPrecision; }
 .map-stage svg.is-panning { cursor: grabbing; shape-rendering: optimizeSpeed; }
-.map-stage svg.is-panning .territory { transition: none; }
 .map-content {
   transform-box: view-box;
   transform-origin: 0 0;
@@ -72,17 +71,17 @@ button:focus-visible, a:focus-visible, input:focus-visible {
    orientation. Text, city markers, graticules, vector-effect strokes, and the
    world clip all add paint work while hundreds of detailed paths are scaling.
    Full cartographic detail returns when the gesture settles (180 ms). */
-.map-stage svg.is-zooming .civilization-labels,
-.map-stage svg.is-zooming .city-layer,
-.map-stage svg.is-zooming .graticule {
+.map-stage svg:is(.is-zooming, .is-panning) .civilization-labels,
+.map-stage svg:is(.is-zooming, .is-panning) .city-layer,
+.map-stage svg:is(.is-zooming, .is-panning) .graticule {
   visibility: hidden;
 }
-.map-stage svg.is-zooming .territory,
-.map-stage svg.is-zooming .sphere {
+.map-stage svg:is(.is-zooming, .is-panning) .territory,
+.map-stage svg:is(.is-zooming, .is-panning) .sphere {
   stroke: none;
   transition: none;
 }
-.map-stage svg.is-zooming .terrain-layer { clip-path: none; }
+.map-stage svg:is(.is-zooming, .is-panning) .terrain-layer { clip-path: none; }
 .terrain-layer { opacity: .78; }
 .terrain-tile { pointer-events: none; }
 .sphere { fill: rgba(7,25,31,.12); stroke: rgba(229,235,218,.48); stroke-width: .8; vector-effect: non-scaling-stroke; }
