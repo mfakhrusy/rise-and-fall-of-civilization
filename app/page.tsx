@@ -13,6 +13,7 @@ import {
   removeLabelCollisions,
   snapshotForYear,
   terrainLevelForZoom,
+  wheelZoomFactor,
   yearFromUrl,
 } from "./map-logic";
 
@@ -50,6 +51,7 @@ const MAP_MIN_VIEW_WIDTH = 60;
 const MAP_FOCUS_MIN_VIEW_WIDTH = 120;
 const TERRAIN_TILE_SIZE = 512;
 const TERRAIN_TILE_OVERSCAN = 2;
+const ZOOM_COMMIT_DELAY = 180;
 const TERRAIN_LEVELS = [
   { level: 0, width: 1350, height: 675, columns: 3, rows: 2 },
   { level: 1, width: 2700, height: 1350, columns: 6, rows: 3 },
@@ -268,6 +270,13 @@ export default function Home() {
   const zoomFrame = useRef<number | null>(null);
   const zoomCommitTimer = useRef<number | null>(null);
   const pendingZoomView = useRef<MapView | null>(null);
+  // A wheel gesture never changes the map element's screen rectangle, so cache
+  // the layout read until the gesture commits. Reading it for every high-rate
+  // trackpad event can force repeated style/layout work on the main thread.
+  const wheelViewportRect = useRef<DOMRect | null>(null);
+  // The temporary compositor transform is always relative to the last
+  // declarative SVG viewBox, not to an intermediate wheel event.
+  const zoomBaseView = useRef<MapView | null>(null);
   const sidebarResizeStart = useRef<{ clientX: number; width: number } | null>(null);
   const detailResizeStart = useRef<{ clientY: number; height: number } | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
@@ -661,12 +670,14 @@ export default function Home() {
     zoomFrame.current = null;
     zoomCommitTimer.current = null;
     pendingZoomView.current = null;
+    wheelViewportRect.current = null;
+    zoomBaseView.current = null;
     mapViewRef.current = view;
     if (mapContentRef.current) {
       mapContentRef.current.style.transform = "";
-      mapContentRef.current.style.willChange = "";
     }
     if (svgRef.current) {
+      svgRef.current.classList.remove("is-zooming");
       svgRef.current.setAttribute("viewBox", `${view.x} ${view.y} ${view.width} ${view.height}`);
     }
     setMapView(view);
@@ -759,17 +770,23 @@ export default function Home() {
       }
       if (mapContentRef.current) {
         mapContentRef.current.style.transform = "";
-        mapContentRef.current.style.willChange = "";
       }
+      svgRef.current?.classList.remove("is-zooming");
       mapViewRef.current = nextView;
       setMapView(nextView);
     }
     pendingZoomView.current = null;
+    wheelViewportRect.current = null;
+    zoomBaseView.current = null;
     zoomFrame.current = null;
     zoomCommitTimer.current = null;
   }, []);
 
   const queueZoomView = useCallback((view: MapView) => {
+    if (!zoomBaseView.current) {
+      zoomBaseView.current = mapViewRef.current;
+      svgRef.current?.classList.add("is-zooming");
+    }
     pendingZoomView.current = view;
     mapViewRef.current = view;
 
@@ -783,11 +800,10 @@ export default function Home() {
           // The SVG keeps rendering the last committed viewBox while its single
           // content group is scaled/translated. This is much cheaper than
           // asking the renderer to retessellate hundreds of vector paths.
-          const committed = mapView;
+          const committed = zoomBaseView.current ?? mapViewRef.current;
           const scale = committed.width / nextView.width;
           const translateX = committed.x - scale * nextView.x;
           const translateY = committed.y - scale * nextView.y;
-          mapContentRef.current.style.willChange = "transform";
           mapContentRef.current.style.transform =
             `matrix(${scale}, 0, 0, ${scale}, ${translateX}, ${translateY})`;
         }
@@ -796,14 +812,18 @@ export default function Home() {
     }
 
     if (zoomCommitTimer.current !== null) window.clearTimeout(zoomCommitTimer.current);
-    zoomCommitTimer.current = window.setTimeout(flushZoomView, 120);
-  }, [flushZoomView, mapView]);
+    zoomCommitTimer.current = window.setTimeout(flushZoomView, ZOOM_COMMIT_DELAY);
+  }, [flushZoomView]);
 
   const zoomMap = useCallback((factor: number, clientX?: number, clientY?: number) => {
     const current = pendingZoomView.current ?? mapViewRef.current;
     const nextWidth = Math.max(MAP_MIN_VIEW_WIDTH, Math.min(MAP_WIDTH, current.width * factor));
     const nextHeight = nextWidth * (MAP_HEIGHT / MAP_WIDTH);
-    const rect = svgRef.current?.getBoundingClientRect();
+    const needsPointerAnchor = clientX !== undefined && clientY !== undefined;
+    const rect = needsPointerAnchor
+      ? (wheelViewportRect.current ?? svgRef.current?.getBoundingClientRect() ?? null)
+      : null;
+    if (rect && !wheelViewportRect.current) wheelViewportRect.current = rect;
     const viewport = rect ? mapViewportMetrics(rect, current) : null;
     const anchorX = rect && viewport && clientX !== undefined
       ? current.x + Math.max(0, Math.min(current.width, (clientX - rect.left - viewport.offsetX) / viewport.scale))
@@ -947,7 +967,11 @@ export default function Home() {
               }}
               onWheel={(event) => {
                 event.preventDefault();
-                zoomMap(event.deltaY < 0 ? 0.78 : 1.28, event.clientX, event.clientY);
+                zoomMap(
+                  wheelZoomFactor(event.deltaY, event.deltaMode, event.currentTarget.clientHeight),
+                  event.clientX,
+                  event.clientY,
+                );
               }}
               onPointerDown={(event) => {
                 // A pointer gesture takes ownership from a wheel gesture. The

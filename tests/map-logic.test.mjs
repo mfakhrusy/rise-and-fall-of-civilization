@@ -7,6 +7,7 @@ import {
   removeLabelCollisions,
   snapshotForYear,
   terrainLevelForZoom,
+  wheelZoomFactor,
   yearFromUrl,
 } from "../app/map-logic.ts";
 
@@ -73,6 +74,19 @@ test("selects a crisp terrain level and rejects an empty pyramid", () => {
   assert.equal(terrainLevelForZoom(2.01, 5), 2);
   assert.equal(terrainLevelForZoom(20, 5), 4);
   assert.throws(() => terrainLevelForZoom(1, 0), /at least one level/);
+});
+
+test("normalizes wheel and trackpad deltas into smooth bounded zoom factors", () => {
+  assert.ok(wheelZoomFactor(-2, 0, 700) < 1);
+  assert.ok(wheelZoomFactor(-2, 0, 700) > 0.99);
+  assert.ok(wheelZoomFactor(2, 0, 700) > 1);
+
+  // A conventional 100px mouse-wheel tick is intentionally gentler than the
+  // previous fixed 1.28 jump, while line and page modes remain usable.
+  assert.ok(wheelZoomFactor(100, 0, 700) < 1.2);
+  assert.ok(wheelZoomFactor(3, 1, 700) > 1.05);
+  assert.equal(wheelZoomFactor(10_000, 0, 700), wheelZoomFactor(240, 0, 700));
+  assert.equal(wheelZoomFactor(-10_000, 0, 700), wheelZoomFactor(-240, 0, 700));
 });
 
 test("collision filtering prioritizes candidates but always reveals forced labels", () => {

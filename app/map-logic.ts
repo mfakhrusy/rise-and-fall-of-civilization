@@ -20,6 +20,9 @@ export type LabelCandidate = {
 export const ATLAS_YEAR_MIN = 0;
 export const ATLAS_YEAR_MAX = 1000;
 export const ATLAS_YEAR_STEP = 10;
+const WHEEL_LINE_HEIGHT = 16;
+const WHEEL_DELTA_LIMIT = 240;
+const WHEEL_ZOOM_SENSITIVITY = 0.0015;
 
 /**
  * Converts the year URL parameter into a supported timeline value.
@@ -65,6 +68,32 @@ export function mapViewportMetrics(
     offsetX: (container.width - renderedWidth) / 2,
     offsetY: (container.height - renderedHeight) / 2,
   };
+}
+
+/**
+ * Converts browser wheel input into a continuous zoom multiplier.
+ *
+ * Trackpads commonly emit many tiny pixel deltas while mouse wheels emit a
+ * smaller number of much larger line/page deltas. Treating every event as a
+ * fixed 22–28% jump made high-resolution trackpads feel both abrupt and
+ * needlessly expensive. Normalizing the units and using an exponential curve
+ * preserves direction, makes small deltas genuinely small, and caps a single
+ * event so unusual drivers cannot jump across the whole zoom range.
+ */
+export function wheelZoomFactor(
+  deltaY: number,
+  deltaMode: number,
+  pageHeight: number,
+): number {
+  const pixels = deltaY * (
+    deltaMode === 1
+      ? WHEEL_LINE_HEIGHT
+      : deltaMode === 2
+        ? Math.max(1, pageHeight)
+        : 1
+  );
+  const boundedPixels = Math.max(-WHEEL_DELTA_LIMIT, Math.min(WHEEL_DELTA_LIMIT, pixels));
+  return Math.exp(boundedPixels * WHEEL_ZOOM_SENSITIVITY);
 }
 
 /**

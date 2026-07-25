@@ -88,16 +88,22 @@ test("reveals crowded territory labels without requiring selection", async () =>
 });
 
 test("coalesces continuous zoom without reconciling territory paths per wheel tick", async () => {
-  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  const [page, css] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
   const zoomImplementation = page.slice(
     page.indexOf("const flushZoomView"),
     page.indexOf("const resetMapView"),
   );
 
   assert.match(zoomImplementation, /window\.requestAnimationFrame/);
-  assert.match(zoomImplementation, /window\.setTimeout\(flushZoomView, 120\)/);
+  assert.match(zoomImplementation, /window\.setTimeout\(flushZoomView, ZOOM_COMMIT_DELAY\)/);
   assert.match(zoomImplementation, /pendingZoomView\.current \?\? mapViewRef\.current/);
-  assert.match(zoomImplementation, /mapContentRef\.current\.style\.willChange = "transform"/);
+  assert.match(zoomImplementation, /wheelViewportRect\.current \?\?/);
+  assert.match(zoomImplementation, /classList\.add\("is-zooming"\)/);
+  assert.match(css, /\.map-content[\s\S]*will-change: transform/);
+  assert.match(css, /svg\.is-zooming \.civilization-labels/);
   assert.match(zoomImplementation, /`matrix\(\$\{scale\}/);
   assert.match(zoomImplementation, /queueZoomView\(\{ x, y, width: nextWidth, height: nextHeight \}\)/);
   assert.doesNotMatch(

@@ -59,7 +59,30 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .map-stage svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; shape-rendering: geometricPrecision; }
 .map-stage svg.is-panning { cursor: grabbing; shape-rendering: optimizeSpeed; }
 .map-stage svg.is-panning .territory { transition: none; }
-.map-content { transform-box: view-box; transform-origin: 0 0; }
+.map-content {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  /* Promotion must happen before the first wheel frame. Setting will-change in
+     the same task as transform does not give the browser time to prepare a
+     compositor layer and can make the start of every gesture hitch. */
+  will-change: transform;
+}
+.map-stage svg.is-zooming { shape-rendering: optimizeSpeed; }
+/* Wheel zoom temporarily keeps only the geographic layers needed for
+   orientation. Text, city markers, graticules, vector-effect strokes, and the
+   world clip all add paint work while hundreds of detailed paths are scaling.
+   Full cartographic detail returns when the gesture settles (180 ms). */
+.map-stage svg.is-zooming .civilization-labels,
+.map-stage svg.is-zooming .city-layer,
+.map-stage svg.is-zooming .graticule {
+  visibility: hidden;
+}
+.map-stage svg.is-zooming .territory,
+.map-stage svg.is-zooming .sphere {
+  stroke: none;
+  transition: none;
+}
+.map-stage svg.is-zooming .terrain-layer { clip-path: none; }
 .terrain-layer { opacity: .78; }
 .terrain-tile { pointer-events: none; }
 .sphere { fill: rgba(7,25,31,.12); stroke: rgba(229,235,218,.48); stroke-width: .8; vector-effect: non-scaling-stroke; }
