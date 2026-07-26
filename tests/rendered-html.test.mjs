@@ -96,6 +96,17 @@ test("provides a sourced territorial portrait and navigable civilization chronol
   assert.ok(page.includes('href="/data/LICENSE-GPL-3.0.txt"'));
   assert.match(page, /André Ourednik and contributors/);
   assert.match(page, /coastline-refined by Chronicle Atlas/);
+  assert.match(page, /HISTORICAL CHRONOLOGY/);
+  assert.match(page, /chronologyEvents\.map/);
+  assert.match(page, /Referenced statement/);
+  assert.match(page, /Structured claim/);
+  assert.match(page, /competing dates remain visible/);
+  assert.match(page, /View at \{formatHistoricalDate\(event\)\}/);
+  assert.match(page, /map uses \{formatAtlasYear\(snapshotForYear\(event\.date\.year\)\)\} geometry/);
+  assert.match(page, /No structured historical date located/);
+  assert.match(page, /English-language availability is not treated as scholarly consensus/);
+  assert.match(page, /ADDITIONAL LANGUAGE PERSPECTIVES/);
+  assert.match(page, /Cartographic snapshots/);
   assert.match(page, /These are the century snapshots in which the atlas source records/);
   assert.match(page, /setYear\(mappedYear\)/);
   assert.match(page, /focusCivilization\(selected\)/);
@@ -103,8 +114,38 @@ test("provides a sourced territorial portrait and navigable civilization chronol
   assert.match(page, /They are map observations—not inferred founding, peak, or collapse dates/);
   assert.match(page, /Absence from a snapshot does not by itself prove political or cultural extinction/);
   assert.match(css, /\.detail-tabs\s*\{/);
+  assert.match(css, /\.historical-events\s*\{/);
+  assert.match(css, /\.event-sources\s*\{/);
+  assert.match(css, /\.source-coverage\s*\{/);
   assert.match(css, /\.mapped-chronology\s*\{/);
   assert.match(css, /\.territory-portrait svg\s*\{/);
+});
+
+test("combines structured event statements with multilingual provenance without fuzzy attachment", async () => {
+  const [route, chronology] = await Promise.all([
+    readFile(new URL("../app/api/civilization/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/historical-timeline.ts", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(route, /prop: "extracts\|info\|revisions\|pageprops"/);
+  assert.match(route, /summary\.pageprops\?\.wikibase_item/);
+  assert.match(route, /fetchStructuredHistory/);
+  assert.match(route, /Promise\.all/);
+  assert.match(route, /PERSPECTIVE_LANGUAGE_GROUPS/);
+  assert.match(route, /Additional-language encyclopedia entry point/);
+  assert.match(route, /chronology: structuredHistory/);
+  assert.match(route, /perspectives: structuredHistory\?\.perspectives/);
+  assert.doesNotMatch(route, /wbsearchentities[\s\S]*fetchStructuredHistory/);
+
+  assert.match(chronology, /addTimeStatements\("P1249", "attestation"/);
+  assert.match(chronology, /addTimeStatements\("P571", "formation"/);
+  assert.match(chronology, /claims\.P793/);
+  assert.match(chronology, /addTimeStatements\("P576", "end"/);
+  assert.match(chronology, /P1480/);
+  assert.match(chronology, /P248/);
+  assert.match(chronology, /P854/);
+  assert.match(chronology, /P407/);
+  assert.match(chronology, /Permanent structured-data revision/);
 });
 
 test("does not carry a clicked feature's active status into another century", async () => {

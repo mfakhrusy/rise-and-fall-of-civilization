@@ -1,4 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  buildHistoricalTimeline,
+  collectTimelineEntityIds,
+  type WikidataEntity,
+} from "../../historical-timeline";
 
 // Dataset labels are primary-source identifiers, not necessarily canonical
 // Wikipedia titles. Explicit overrides are reviewable and prevent broad search
@@ -38,6 +43,7 @@ type WikiPage = {
   extract?: string;
   fullurl?: string;
   revisions?: Array<{ revid?: number; timestamp?: string }>;
+  pageprops?: { wikibase_item?: string };
 };
 
 type CitationSource = {
@@ -58,7 +64,7 @@ const requestHeaders = {
 async function fetchSummary(title: string) {
   const query = new URLSearchParams({
     action: "query",
-    prop: "extracts|info|revisions",
+    prop: "extracts|info|revisions|pageprops",
     exintro: "1",
     explaintext: "1",
     inprop: "url",
@@ -96,6 +102,94 @@ async function searchTitle(name: string) {
     query?: { search?: Array<{ title: string }> };
   };
   return data.query?.search?.[0]?.title ?? null;
+}
+
+const PERSPECTIVE_LANGUAGE_GROUPS = [
+  [
+    ["zhwiki", "Chinese"],
+    ["jawiki", "Japanese"],
+    ["kowiki", "Korean"],
+    ["hiwiki", "Hindi"],
+    ["tawiki", "Tamil"],
+    ["idwiki", "Indonesian"],
+  ],
+  [
+    ["arwiki", "Arabic"],
+    ["fawiki", "Persian"],
+    ["trwiki", "Turkish"],
+    ["swwiki", "Swahili"],
+  ],
+  [
+    ["ruwiki", "Russian"],
+    ["eswiki", "Spanish"],
+    ["frwiki", "French"],
+    ["dewiki", "German"],
+    ["itwiki", "Italian"],
+  ],
+] as const;
+
+async function fetchWikidataLabels(ids: string[]) {
+  if (!ids.length) return {};
+  const query = new URLSearchParams({
+    action: "wbgetentities",
+    ids: ids.slice(0, 50).join("|"),
+    props: "labels",
+    languages: "en",
+    languagefallback: "1",
+    format: "json",
+    formatversion: "2",
+  });
+  const response = await fetch(`https://www.wikidata.org/w/api.php?${query}`, {
+    headers: requestHeaders,
+  });
+  if (!response.ok) return {};
+  const data = (await response.json()) as {
+    entities?: Record<string, { labels?: { en?: { value?: string } } }>;
+  };
+  return Object.fromEntries(
+    Object.entries(data.entities ?? {}).flatMap(([id, entity]) => {
+      const label = entity.labels?.en?.value;
+      return label ? [[id, label]] : [];
+    }),
+  );
+}
+
+async function fetchStructuredHistory(entityId: string) {
+  const response = await fetch(`https://www.wikidata.org/wiki/Special:EntityData/${entityId}.json`, {
+    headers: requestHeaders,
+  });
+  if (!response.ok) return null;
+  const data = (await response.json()) as { entities?: Record<string, WikidataEntity> };
+  const entity = data.entities?.[entityId];
+  if (!entity || entity.id !== entityId) return null;
+
+  const labels = await fetchWikidataLabels(collectTimelineEntityIds(entity));
+  const events = buildHistoricalTimeline(entityId, entity, labels);
+  const perspectives = PERSPECTIVE_LANGUAGE_GROUPS.flatMap((group) => {
+    const available = group.find(([site]) => entity.sitelinks?.[site]?.title);
+    if (!available) return [];
+    const [site, language] = available;
+    const sitelink = entity.sitelinks?.[site];
+    const title = sitelink?.title;
+    if (!title) return [];
+    const languageCode = site.replace(/wiki$/, "");
+    return [{
+      language,
+      title,
+      url: sitelink.url ?? `https://${languageCode}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`,
+      note: "Additional-language encyclopedia entry point. Its references require the same event-level scrutiny as the English article.",
+    }];
+  });
+
+  return {
+    entityId,
+    revision: entity.lastrevid ?? null,
+    url: entity.lastrevid
+      ? `https://www.wikidata.org/w/index.php?title=${entityId}&oldid=${entity.lastrevid}`
+      : `https://www.wikidata.org/wiki/${entityId}`,
+    events,
+    perspectives,
+  };
 }
 
 const decodeHtml = (value: string) =>
@@ -279,6 +373,8 @@ export async function GET(request: NextRequest) {
             ? `This polygon appears without a usable historical label in the Historical Basemaps ${snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot. The app preserves the source geometry but does not infer an identity for it.`
             : `${name} is recorded as a named polity, people, or cultural region in the Historical Basemaps ${snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot. The source does not provide enough feature-level bibliography to make a more specific claim here, so this entry is limited to the mapped record itself.`,
         reviewedAt: null,
+        chronology: null,
+        perspectives: [],
         sources: [
           {
             title: `Archived Historical Basemaps — ${sourceFilename}`,
@@ -304,7 +400,17 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const leadCitations = await fetchLeadCitations(summary.title, summary.fullurl).catch(() => []);
+  // Overview prose and the event chronology are independent evidence tracks.
+  // Fetch them together so opening the inspector does not serialize two
+  // Wikimedia round trips. An absent Wikidata item leaves chronology empty;
+  // fuzzy entity matching here would be worse than transparently saying that
+  // no structured historical date was found.
+  const [leadCitations, structuredHistory] = await Promise.all([
+    fetchLeadCitations(summary.title, summary.fullurl).catch(() => []),
+    summary.pageprops?.wikibase_item
+      ? fetchStructuredHistory(summary.pageprops.wikibase_item).catch(() => null)
+      : Promise.resolve(null),
+  ]);
   const revisionUrl = summary.revisions?.[0]?.revid
     ? `${summary.fullurl}?oldid=${summary.revisions[0].revid}`
     : summary.fullurl;
@@ -320,6 +426,15 @@ export async function GET(request: NextRequest) {
       brief: summary.extract.split("\n")[0],
       reviewedAt: summary.revisions?.[0]?.timestamp ?? null,
       revision: summary.revisions?.[0]?.revid ?? null,
+      chronology: structuredHistory
+        ? {
+            entityId: structuredHistory.entityId,
+            revision: structuredHistory.revision,
+            url: structuredHistory.url,
+            events: structuredHistory.events,
+          }
+        : null,
+      perspectives: structuredHistory?.perspectives ?? [],
       sources: [
         ...leadCitations,
         {

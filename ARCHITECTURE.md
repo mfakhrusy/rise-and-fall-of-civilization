@@ -111,7 +111,7 @@ ref and coalesce a temporary transform on the single `.map-content` group to one
 per animation frame. The stable SVG `viewBox` allows the browser to composite
 the active gesture instead of retessellating every vector path. React state, the
 exact `viewBox`, terrain-tile selection, constant-screen-size labels, and city
-sizing update once 120 ms after input settles. The territory ReactElement array
+sizing update once 180 ms after input settles. The territory ReactElement array
 is memoized because its geometry does not depend on zoom. This intentionally
 permits the existing terrain and labels to scale for the brief active gesture;
 replacing the transform/debounce with per-wheel state commits restores the
@@ -135,15 +135,18 @@ Each city record contains a direct UNESCO or Britannica source. New markers
 need a unique ID, valid coordinates, a coherent date range, concise historical
 context, and a direct source.
 
-## Research and citation fallback
+## Research, chronology, and citation fallback
 
 The inspector's fallback chain is:
 
 1. the server retrieves a Wikipedia lead and resolves its actual inline
    citations, preferring direct external links;
-2. if no usable overview is returned, the client can identify a structured
-   Wikidata entity;
-3. the exact Historical Basemaps snapshot and dataset methodology are the
+2. from that article's exact Wikidata item, the server reads structured
+   attestation, inception/start, significant-event, and dissolution/end
+   statements;
+3. if no usable overview is returned, the client can still identify a
+   structured Wikidata entity for a short identity fallback;
+4. the exact Historical Basemaps snapshot and dataset methodology are the
    guaranteed final provenance record.
 
 This ordering prevents “unavailable” cards. It also avoids pretending the
@@ -152,6 +155,37 @@ Wikipedia title overrides are explicit because dataset spelling,
 transliteration, and grouping often differ from canonical article titles.
 Requests are aborted on selection changes so stale research cannot overwrite
 the current inspector.
+
+The historical timeline and the mapped-snapshot chronology are separate
+evidence tracks. `app/historical-timeline.ts` reads only explicitly dated
+Wikidata properties: earliest written record (`P1249`), inception (`P571`) or
+start (`P580`), significant events (`P793`) with date/start/end qualifiers, and
+dissolution (`P576`) or end (`P582`). It preserves Wikidata's day/month/year/
+decade/century/millennium precision, approximation and dispute qualifiers, and
+multiple competing conventions. Each event links its attached reference URL
+(`P854`/`P4656`) or named source (`P248`) when available, plus the permanent
+Wikidata revision containing the claim. A reference block containing only
+retrieval metadata is not labeled as external evidence.
+
+Source diversity is represented as provenance, not guessed from an author's
+name or institution. When Wikidata identifies a reference language (`P407`) or
+a monolingual work-title language, the UI displays it. English-only, unlabeled,
+and unreferenced event sets are explicitly flagged as narrow. Additional
+Wikipedia sitelinks selected from an explicitly diverse language pool are
+exposed as bibliography entry points with a warning that encyclopedia
+availability does not establish a balanced historiography or scholarly
+authority. English Wikipedia supplies the English-language interface overview,
+but that convenience is never presented as an evidence hierarchy or scholarly
+consensus. The app must not label a source “regional scholarship” without
+source-level evidence.
+
+This follows Wikidata's documented
+[date precision and qualifier model](https://www.wikidata.org/wiki/Help%3ADates)
+and [statement reference model](https://www.wikidata.org/wiki/Help%3AReferencing).
+PeriodO is a public-domain, definition-level source considered for later
+corroboration, but fuzzy name matching is intentionally not used in the current
+release because a similarly named historical period is not reliable evidence
+for an entity-level date.
 
 The inference explanation is heuristic and clearly worded as methodology, not
 as a sourced claim about a particular frontier. Do not promote it to a
@@ -185,6 +219,8 @@ services.
   clamping, terrain resolution, and label collisions;
 - city and GeoJSON integrity tests across every snapshot;
 - terrain-manifest/file coverage tests;
+- pure structured-chronology tests for competing dates, uncertainty,
+  references, language provenance, and claim ordering;
 - rendered production-worker tests for the primary UI and essential wiring.
 
 Source-text assertions are used sparingly for integration contracts that are

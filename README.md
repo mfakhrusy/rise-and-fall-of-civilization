@@ -9,7 +9,10 @@ citations.
 The application favors explicit uncertainty over false precision. Its colored
 territories come from century snapshots, coastlines are cosmetically aligned
 to a modern public-domain land mask, and overlaps are retained when the source
-models concurrent political reach or cultural identity.
+models concurrent political reach or cultural identity. The detail timeline
+separately combines structured attestation, formation, transition, and ending
+claims with statement-level provenance; it retains competing dates and never
+relabels the first or last map snapshot as a civilization's rise or fall.
 
 ## Screenshots
 
@@ -63,6 +66,12 @@ Historical territory data is from
 [Historical Basemaps](https://github.com/aourednik/historical-basemaps) under
 GPL-3.0. Natural Earth terrain and land masks are public domain. City markers
 link to their individual Britannica or UNESCO references in `app/cities.ts`.
+Historical-event dates are drawn from Wikidata statements, including any
+attached source URL, named work, precision, and uncertainty qualifier. The UI
+shows source language when the structured record supplies it and flags narrow
+or unlabeled evidence instead of treating English-language availability as
+consensus. Wikipedia articles in several languages are exposed as research
+entry points, not as substitutes for event-level scholarship.
 See [public/data/README.md](public/data/README.md) for the data-specific record.
 
 ## Maintainer guide
