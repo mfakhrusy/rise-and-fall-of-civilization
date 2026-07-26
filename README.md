@@ -11,6 +11,22 @@ territories come from century snapshots, coastlines are cosmetically aligned
 to a modern public-domain land mask, and overlaps are retained when the source
 models concurrent political reach or cultural identity.
 
+## Screenshots
+
+### Map-first exploration
+
+![Chronicle Atlas focused on the Eastern Roman Empire at 540 CE, with terrain, cities, historical territories, and the sourced overview panel](docs/screenshots/chronicle-atlas-overview.jpg)
+
+### Sourced mapped chronology
+
+![The Eastern Roman Empire timeline showing the source snapshots in which it appears and direct links to each archived geometry file](docs/screenshots/chronicle-atlas-timeline.jpg)
+
+These are original project captures. Their underlying Historical Basemaps
+geometry is credited to André Ourednik and contributors under
+[GPL-3.0](public/data/LICENSE-GPL-3.0.txt); Natural Earth terrain is public
+domain. Full processing and attribution details are recorded in
+[public/data/README.md](public/data/README.md).
+
 ## Local development
 
 Requirements: Node.js 22.13 or newer and npm.
