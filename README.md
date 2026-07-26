@@ -56,3 +56,11 @@ engineering decisions: projections, year semantics, uncertainty, overlaps,
 performance, citations, responsive behavior, and generated-data invariants.
 Read it before replacing the projection, boundary dataset, citation pipeline,
 or pointer/zoom implementation.
+
+## Acknowledgments
+
+Chronicle Atlas was designed and built by Fahru with assistance from OpenAI
+Codex as an AI development collaborator across interface implementation,
+research organization, testing, performance work, and documentation. Product
+decisions, source selection, and responsibility for the published project
+remain with the maintainer.
