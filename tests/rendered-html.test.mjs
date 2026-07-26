@@ -79,6 +79,40 @@ test("focuses the map on civilizations selected from the sidebar", async () => {
   assert.match(page, /MAP_FOCUS_MIN_VIEW_WIDTH/);
 });
 
+test("provides a sourced territorial portrait and navigable civilization chronology", async () => {
+  const [page, css] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(page, /type DetailTab = "overview" \| "timeline" \| "evidence"/);
+  assert.match(page, /role="tablist"/);
+  assert.match(page, /aria-selected=\{detailTab === tab\}/);
+  assert.match(page, /\["ArrowLeft", "ArrowRight", "Home", "End"\]/);
+  assert.match(page, /className="territory-portrait"/);
+  assert.match(page, /preserveAspectRatio="xMidYMid meet"/);
+  assert.match(page, /Territorial portrait/);
+  assert.match(page, /Historical Basemaps \{formatAtlasYear\(snapshot\)\} geometry/);
+  assert.ok(page.includes('href="/data/LICENSE-GPL-3.0.txt"'));
+  assert.match(page, /André Ourednik and contributors/);
+  assert.match(page, /coastline-refined by Chronicle Atlas/);
+  assert.match(page, /These are the century snapshots in which the atlas source records/);
+  assert.match(page, /setYear\(mappedYear\)/);
+  assert.match(page, /focusCivilization\(selected\)/);
+  assert.ok(page.includes('href={`/data/world_${mappedYear}.geojson`}'));
+  assert.match(page, /They are map observations—not inferred founding, peak, or collapse dates/);
+  assert.match(page, /Absence from a snapshot does not by itself prove political or cultural extinction/);
+  assert.match(css, /\.detail-tabs\s*\{/);
+  assert.match(css, /\.mapped-chronology\s*\{/);
+  assert.match(css, /\.territory-portrait svg\s*\{/);
+});
+
+test("does not carry a clicked feature's active status into another century", async () => {
+  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /const isSelectedActive = selectedFeatures\.length > 0/);
+  assert.doesNotMatch(page, /selectedFeatures\.length > 0 \|\| Boolean\(representativeFeature\)/);
+});
+
 test("reveals crowded territory labels without requiring selection", async () => {
   const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
   assert.match(page, /const \[hoveredTerritory, setHoveredTerritory\]/);

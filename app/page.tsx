@@ -42,6 +42,8 @@ type CivilizationBrief = {
   }>;
 };
 
+type DetailTab = "overview" | "timeline" | "evidence";
+
 const SNAPSHOTS = Array.from({ length: 11 }, (_, index) => index * 100);
 const MAP_WIDTH = 1200;
 const MAP_HEIGHT = 560;
@@ -207,6 +209,8 @@ const featureLabel = (feature: HistoryFeature) => {
   );
 };
 
+const formatAtlasYear = (value: number) => value === 0 ? "1 BCE" : `${value} CE`;
+
 const colorFor = (name: string | null) => {
   if (!name || name.toLowerCase() === "unclaimed") return "#465159";
   // A stable string hash keeps a civilization's color consistent across
@@ -241,6 +245,7 @@ export default function Home() {
   const [isInfoClosing, setIsInfoClosing] = useState(false);
   const [brief, setBrief] = useState<CivilizationBrief | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
+  const [detailTab, setDetailTab] = useState<DetailTab>("overview");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tooltip, setTooltip] = useState<{
@@ -629,7 +634,11 @@ export default function Home() {
   const representativeFeature = selectedFeature && (cleanName(selectedFeature) === selected || featureLabel(selectedFeature) === selected)
     ? selectedFeature
     : selectedFeatures[0] ?? null;
-  const isSelectedActive = selectedFeatures.length > 0 || Boolean(representativeFeature);
+  // `selectedFeature` intentionally survives a century change so the inspector
+  // can retain useful metadata while the entity is absent. Presence, however,
+  // must be derived only from the newly loaded snapshot or an old clicked
+  // polygon would make a civilization appear active in the wrong century.
+  const isSelectedActive = selectedFeatures.length > 0;
   const precision = useMemo(() => {
     if (!representativeFeature) return null;
     const value = Number(representativeFeature.properties?.BORDERPRECISION ?? 1);
@@ -647,11 +656,52 @@ export default function Home() {
       featureSources: [...new Set(featureSources)],
     };
   }, [representativeFeature]);
+  const selectedRenderedFeatures = useMemo(
+    () => renderedFeatures.filter((item) => item.name === selected),
+    [renderedFeatures, selected],
+  );
+  const territoryPortrait = useMemo(() => {
+    if (!selectedRenderedFeatures.length) {
+      return {
+        paths: [] as string[],
+        view: { x: 0, y: 0, width: MAP_WIDTH, height: MAP_HEIGHT },
+      };
+    }
+
+    let west = Infinity;
+    let north = Infinity;
+    let east = -Infinity;
+    let south = -Infinity;
+    for (const item of selectedRenderedFeatures) {
+      const [[featureWest, featureNorth], [featureEast, featureSouth]] = path.bounds(item.feature);
+      west = Math.min(west, featureWest);
+      north = Math.min(north, featureNorth);
+      east = Math.max(east, featureEast);
+      south = Math.max(south, featureSouth);
+    }
+
+    return {
+      paths: selectedRenderedFeatures.map((item) => item.d),
+      // A consistent map-shaped aspect ratio prevents the compact portrait
+      // from stretching the same boundary geometry used in the main atlas.
+      // The minimum width preserves geographic context around small islands.
+      view: fitViewToBounds(
+        [west, north, east, south],
+        {
+          mapWidth: MAP_WIDTH,
+          mapHeight: MAP_HEIGHT,
+          minimumWidth: 150,
+          padding: 1.6,
+        },
+      ),
+    };
+  }, [path, selectedRenderedFeatures]);
 
   const selectFeature = useCallback((feature: HistoryFeature) => {
     setSelectedCity(null);
     setSelectedFeature(feature);
     setSelected(cleanName(feature) ?? featureLabel(feature));
+    setDetailTab("overview");
   }, []);
 
   const selectCity = useCallback((city: HistoricalCity) => {
@@ -709,6 +759,7 @@ export default function Home() {
     setSelectedCity(null);
     setSelectedFeature(null);
     setSelected(name);
+    setDetailTab("overview");
     setTooltip(null);
     setMapViewImmediately(fitViewToBounds(
       [west, north, east, south],
@@ -1347,54 +1398,220 @@ export default function Home() {
               <p className="tiny-label">SELECTED CIVILIZATION</p>
               <h2>{selected}</h2>
               <div className={`status ${isSelectedActive ? "present" : "absent"}`}>
-                <i /> {isSelectedActive ? `Present in ${snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot` : "Not recorded in this snapshot"}
+                <i /> {isSelectedActive ? `Present in ${formatAtlasYear(snapshot)} snapshot` : `Not recorded in ${formatAtlasYear(snapshot)} snapshot`}
               </div>
-              <dl>
-                <div><dt>Boundary confidence</dt><dd>{precision ?? "—"}</dd></div>
-                <div><dt>Dataset appearances</dt><dd>{selectedYears.length ? selectedYears.map((value) => value === 0 ? "1 BCE" : value).join(" · ") : "Current mapped feature"}</dd></div>
-              </dl>
-              <section className="boundary-evidence">
-                <div className="research-heading"><span>WHY THIS REGION IS MAPPED</span><b>Interpretive</b></div>
-                <p className="brief-text">{inferenceFor(selected, precision)}</p>
-                <div className="evidence-grid">
-                  <div><span>Recorded label</span><strong>{featureMetadata.recordedName ?? selected}</strong></div>
-                  <div><span>Subject / authority</span><strong>{featureMetadata.subject ?? "Not specified"}</strong></div>
-                  <div><span>Part of</span><strong>{featureMetadata.partOf ?? "Not specified"}</strong></div>
-                  <div><span>Coastline fit</span><strong>{featureMetadata.coastlineFit}</strong></div>
-                  <div><span>Mapped pieces</span><strong>{Math.max(1, selectedFeatures.length)}</strong></div>
-                </div>
-                <p className="evidence-caveat">This explanation is inferred from the entity type and the source’s precision field. Unless a feature-specific link appears below, the dataset does not document a polygon-by-polygon argument.</p>
-                {featureMetadata.featureSources.length > 0 && (
-                  <div className="source-list compact">
-                    <span>FEATURE-SPECIFIC LINKS</span>
-                    {featureMetadata.featureSources.map((url) => (
-                      <a key={url} href={url} target="_blank" rel="noreferrer"><strong>Original feature reference ↗</strong><small>{url}</small></a>
-                    ))}
-                  </div>
-                )}
-              </section>
-              <section className="research-brief" aria-live="polite">
-                <div className="research-heading">
-                  <span>{brief?.status === "dataset-record" ? "DATASET RECORD" : brief?.status === "wikidata-record" ? "STRUCTURED REFERENCE" : "REFERENCE OVERVIEW"}</span>
-                  {brief && <b>{brief.status === "dataset-record" ? "Primary map source" : "Source-backed"}</b>}
-                </div>
-                {briefLoading && <p className="brief-loading">Checking historical references…</p>}
-                {!briefLoading && brief?.brief && (
-                  <>
-                    {brief.title && brief.title !== selected && <p className="matched-title">Matched reference: {brief.title}</p>}
-                    <p className="brief-text">{brief.brief}</p>
-                    <div className="source-list">
-                      <span>SOURCES & PROVENANCE</span>
-                      {brief.sources.map((source) => (
-                        <a key={source.url} href={source.url} target="_blank" rel="noreferrer">
-                          <strong>{source.title} ↗</strong>
-                          <small>{source.publisher} · {source.note}</small>
+
+              <div className="detail-tabs" role="tablist" aria-label={`${selected} details`}>
+                {(["overview", "timeline", "evidence"] as DetailTab[]).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === tab}
+                    aria-controls={`civilization-${tab}-panel`}
+                    id={`civilization-${tab}-tab`}
+                    onClick={() => setDetailTab(tab)}
+                    onKeyDown={(event) => {
+                      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                      event.preventDefault();
+                      const tabs = Array.from(
+                        event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [],
+                      );
+                      const currentIndex = tabs.indexOf(event.currentTarget);
+                      const nextIndex = event.key === "Home"
+                        ? 0
+                        : event.key === "End"
+                          ? tabs.length - 1
+                          : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+                      tabs[nextIndex]?.focus();
+                      tabs[nextIndex]?.click();
+                    }}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+
+              {detailTab === "overview" && (
+                <div
+                  id="civilization-overview-panel"
+                  role="tabpanel"
+                  aria-labelledby="civilization-overview-tab"
+                >
+                  <figure className="territory-portrait">
+                    {territoryPortrait.paths.length > 0 ? (
+                      <svg
+                        viewBox={`${territoryPortrait.view.x} ${territoryPortrait.view.y} ${territoryPortrait.view.width} ${territoryPortrait.view.height}`}
+                        preserveAspectRatio="xMidYMid meet"
+                        role="img"
+                        aria-label={`${selected} mapped territory in ${formatAtlasYear(snapshot)}`}
+                      >
+                        <rect
+                          x={territoryPortrait.view.x}
+                          y={territoryPortrait.view.y}
+                          width={territoryPortrait.view.width}
+                          height={territoryPortrait.view.height}
+                          className="portrait-ocean"
+                        />
+                        <path d={path(geoGraticule10()) ?? undefined} className="portrait-graticule" />
+                        {territoryPortrait.paths.map((territoryPath, index) => (
+                          <path
+                            key={`${selected}-portrait-${index}`}
+                            d={territoryPath}
+                            fill={colorFor(selected)}
+                            className="portrait-territory"
+                          />
+                        ))}
+                      </svg>
+                    ) : (
+                      <div className="portrait-empty">
+                        <strong>No territory in this snapshot</strong>
+                        <span>Use the Timeline tab to jump to a mapped century.</span>
+                      </div>
+                    )}
+                    <figcaption>
+                      <span>Territorial portrait</span>
+                      <span>
+                        Approximate reconstruction from{" "}
+                        <a href={`/data/polished/world_${snapshot}.geojson`} target="_blank" rel="noreferrer">
+                          Historical Basemaps {formatAtlasYear(snapshot)} geometry
                         </a>
+                        {" "}by André Ourednik and contributors, coastline-refined by Chronicle Atlas ·{" "}
+                        <a href="/data/LICENSE-GPL-3.0.txt" target="_blank" rel="noreferrer">
+                          GPL-3.0
+                        </a>
+                      </span>
+                    </figcaption>
+                  </figure>
+
+                  <section className="at-year-facts">
+                    <div className="research-heading"><span>AT THIS YEAR</span><b>{formatAtlasYear(year)}</b></div>
+                    <div className="fact-grid">
+                      <div><span>Recorded as</span><strong>{isSelectedActive ? featureMetadata.recordedName ?? selected : "Not recorded"}</strong></div>
+                      <div><span>Map status</span><strong>{isSelectedActive ? `Mapped in ${formatAtlasYear(snapshot)} source` : `No polygon in ${formatAtlasYear(snapshot)} source`}</strong></div>
+                      <div><span>Mapped pieces</span><strong>{selectedFeatures.length}</strong></div>
+                      <div><span>Boundary confidence</span><strong>{isSelectedActive ? precision ?? "Not specified" : "No current value"}</strong></div>
+                      <div className="wide"><span>Dataset span</span><strong>{selectedYears.length ? `${formatAtlasYear(selectedYears[0])}–${formatAtlasYear(selectedYears[selectedYears.length - 1])} · ${selectedYears.length} snapshot${selectedYears.length === 1 ? "" : "s"}` : "Current feature only"}</strong></div>
+                    </div>
+                  </section>
+
+                  <section className="research-brief" aria-live="polite">
+                    <div className="research-heading">
+                      <span>{brief?.status === "dataset-record" ? "DATASET RECORD" : brief?.status === "wikidata-record" ? "STRUCTURED REFERENCE" : "REFERENCE OVERVIEW"}</span>
+                      {brief && <b>{brief.status === "dataset-record" ? "Primary map source" : "Source-backed"}</b>}
+                    </div>
+                    {briefLoading && <p className="brief-loading">Checking historical references…</p>}
+                    {!briefLoading && brief?.brief && (
+                      <>
+                        {brief.title && brief.title !== selected && <p className="matched-title">Matched reference: {brief.title}</p>}
+                        <p className="brief-text">{brief.brief}</p>
+                        <div className="source-list">
+                          <span>SOURCES & PROVENANCE</span>
+                          {brief.sources.map((source) => (
+                            <a key={source.url} href={source.url} target="_blank" rel="noreferrer">
+                              <strong>{source.title} ↗</strong>
+                              <small>{source.publisher} · {source.note}</small>
+                            </a>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {detailTab === "timeline" && (
+                <section
+                  id="civilization-timeline-panel"
+                  role="tabpanel"
+                  aria-labelledby="civilization-timeline-tab"
+                  className="mapped-chronology"
+                >
+                  <div className="research-heading"><span>MAPPED CHRONOLOGY</span><b>{selectedYears.length} records</b></div>
+                  <p className="timeline-explainer">These are the century snapshots in which the atlas source records {selected}. They are map observations—not inferred founding, peak, or collapse dates.</p>
+                  {selectedYears.length > 0 ? (
+                    <ol>
+                      {selectedYears.map((mappedYear, index) => {
+                        const isCurrent = mappedYear === snapshot;
+                        const recordLabel = selectedYears.length === 1
+                          ? "Only mapped snapshot"
+                          : index === 0
+                            ? "First mapped snapshot"
+                            : index === selectedYears.length - 1
+                              ? "Latest mapped snapshot"
+                              : "Mapped snapshot";
+                        return (
+                          <li key={mappedYear} className={isCurrent ? "current" : ""}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setYear(mappedYear);
+                                focusCivilization(selected);
+                                // `focusCivilization` normally returns a new
+                                // selection to Overview. A chronology jump keeps
+                                // this tab open so adjacent dates remain quick to
+                                // compare.
+                                setDetailTab("timeline");
+                              }}
+                              aria-label={`Show ${selected} in ${formatAtlasYear(mappedYear)}`}
+                            >
+                              <span className="chronology-year">{formatAtlasYear(mappedYear)}</span>
+                              <span className="chronology-label">{isCurrent ? "Current map snapshot" : recordLabel}</span>
+                            </button>
+                            <a
+                              href={`/data/world_${mappedYear}.geojson`}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`Open archived source geometry for ${formatAtlasYear(mappedYear)}`}
+                            >
+                              Source ↗
+                            </a>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  ) : (
+                    <p className="timeline-empty">No cross-century index record is available for this feature.</p>
+                  )}
+                  <p className="evidence-caveat">Timeline dates report appearances in locally archived Historical Basemaps files. Absence from a snapshot does not by itself prove political or cultural extinction.</p>
+                </section>
+              )}
+
+              {detailTab === "evidence" && (
+                <section
+                  id="civilization-evidence-panel"
+                  role="tabpanel"
+                  aria-labelledby="civilization-evidence-tab"
+                  className="boundary-evidence"
+                >
+                  <div className="research-heading"><span>WHY THIS REGION IS MAPPED</span><b>Interpretive</b></div>
+                  <p className="brief-text">{inferenceFor(selected, precision)}</p>
+                  <div className="evidence-grid">
+                    <div><span>Recorded label</span><strong>{featureMetadata.recordedName ?? selected}</strong></div>
+                    <div><span>Subject / authority</span><strong>{featureMetadata.subject ?? "Not specified"}</strong></div>
+                    <div><span>Part of</span><strong>{featureMetadata.partOf ?? "Not specified"}</strong></div>
+                    <div><span>Coastline fit</span><strong>{featureMetadata.coastlineFit}</strong></div>
+                    <div><span>Mapped pieces</span><strong>{selectedFeatures.length}</strong></div>
+                    <div><span>Boundary confidence</span><strong>{precision ?? "Not specified"}</strong></div>
+                  </div>
+                  <p className="evidence-caveat">This explanation is inferred from the entity type and the source’s precision field. Unless a feature-specific link appears below, the dataset does not document a polygon-by-polygon argument.</p>
+                  {featureMetadata.featureSources.length > 0 && (
+                    <div className="source-list compact">
+                      <span>FEATURE-SPECIFIC LINKS</span>
+                      {featureMetadata.featureSources.map((url) => (
+                        <a key={url} href={url} target="_blank" rel="noreferrer"><strong>Original feature reference ↗</strong><small>{url}</small></a>
                       ))}
                     </div>
-                  </>
-                )}
-              </section>
+                  )}
+                  <div className="source-list compact">
+                    <span>MAP METHODOLOGY</span>
+                    <a href="/data/README.md" target="_blank" rel="noreferrer">
+                      <strong>Local dataset methodology and provenance ↗</strong>
+                      <small>Processing decisions, licenses, snapshot convention, and upstream attribution.</small>
+                    </a>
+                  </div>
+                </section>
+              )}
             </div>
           )}
         </aside>
