@@ -37,11 +37,11 @@ test("data generators cannot silently fetch moving remote inputs", async () => {
 });
 
 test("guaranteed dataset evidence links to archived local files", async () => {
-  const [page, route] = await Promise.all([
-    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+  const [history, route] = await Promise.all([
+    readFile(new URL("../app/atlas/history.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/civilization/route.ts", import.meta.url), "utf8"),
   ]);
-  for (const source of [page, route]) {
+  for (const source of [history, route]) {
     assert.match(source, /url: `?["']?\/data\//);
     assert.match(source, /LICENSE-GPL-3\.0\.txt/);
     assert.doesNotMatch(source, /github\.com\/aourednik\/historical-basemaps\/blob/);

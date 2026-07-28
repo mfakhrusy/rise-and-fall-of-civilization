@@ -18,6 +18,31 @@ reflows the interface on mobile. The SVG uses `xMidYMid meet`, so resizing a
 wrapper creates letterboxing rather than stretching land, labels, and
 territories.
 
+## Client module boundaries
+
+`app/page.tsx` is the atlas controller. It owns the selected year and feature,
+data loading, URL synchronization, and the tightly coupled pointer/zoom refs.
+The high-frequency gesture code deliberately stays together: splitting those
+refs across presentation components or independent hooks makes it easier to
+introduce stale closures and per-frame React renders.
+
+Everything that does not need to coordinate a map gesture lives under
+`app/atlas/`:
+
+- `config.ts` contains visual constants, terrain-pyramid metadata, colors, and
+  image attribution records;
+- `types.ts` is the shared contract for dataset, research, and UI records;
+- `history.ts` contains naming, fallback-source, and provenance helpers;
+- `components/` contains the toolbar, terrain/city layers, year controls, About
+  drawer, and the composed civilization inspector.
+
+The inspector is split by reading task—overview, chronology, and evidence—while
+`CivilizationInspector` owns only navigation, panel sizing, and composition.
+Keep new static registries and pure formatting rules out of `page.tsx`. Add
+controller state there only when it coordinates two or more map-level regions.
+The test suite enforces the imports and a generous controller-size ceiling so
+the page cannot silently become a monolith again.
+
 ## Time model
 
 The timeline accepts decades from 0 through 1000, while historical polygons
@@ -96,7 +121,8 @@ Natural Earth II is generated into five local JPEG levels, from 1,350 × 675 to
 21,600 × 10,800. Only tiles covering the current view plus a two-tile overscan
 are mounted. Overscan masks network/render latency during fast drags. A
 4,800 × 2,400 image remains underneath as a loading and missing-tile fallback.
-The dimensions in `app/page.tsx` and `public/data/terrain/manifest.json` are a
+The dimensions in `app/atlas/config.ts` and
+`public/data/terrain/manifest.json` are a
 shared contract checked by tests.
 
 Pointer movement is unusually performance-sensitive because a snapshot can

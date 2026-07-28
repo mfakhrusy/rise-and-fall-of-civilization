@@ -2,6 +2,25 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+async function readAtlasUi() {
+  const files = [
+    "../app/page.tsx",
+    "../app/atlas/types.ts",
+    "../app/atlas/config.ts",
+    "../app/atlas/history.ts",
+    "../app/atlas/components/TerrainLayer.tsx",
+    "../app/atlas/components/MapToolbar.tsx",
+    "../app/atlas/components/CivilizationInspector.tsx",
+    "../app/atlas/components/CivilizationDetails.tsx",
+    "../app/atlas/components/CivilizationOverview.tsx",
+    "../app/atlas/components/CivilizationTimeline.tsx",
+    "../app/atlas/components/CivilizationEvidence.tsx",
+  ];
+  return (await Promise.all(
+    files.map((file) => readFile(new URL(file, import.meta.url), "utf8")),
+  )).join("\n");
+}
+
 async function render() {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
@@ -28,8 +47,8 @@ test("server-renders Chronicle Atlas as the primary interface", async () => {
 });
 
 test("ships adaptive high-resolution terrain tiles with a lightweight fallback", async () => {
-  const [page, css, readme, packageJson, terrain, manifest] = await Promise.all([
-    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+  const [atlas, css, readme, packageJson, terrain, manifest] = await Promise.all([
+    readAtlasUi(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../public/data/README.md", import.meta.url), "utf8"),
     readFile(new URL("../package.json", import.meta.url), "utf8"),
@@ -37,11 +56,11 @@ test("ships adaptive high-resolution terrain tiles with a lightweight fallback",
     readFile(new URL("../public/data/terrain/manifest.json", import.meta.url), "utf8"),
   ]);
 
-  assert.match(page, /href="\/data\/natural-earth-2\.jpg"/);
-  assert.match(page, /className="terrain-layer"/);
-  assert.match(page, /visibleTerrainTiles/);
-  assert.match(page, /\/data\/terrain\/\$\{level\.level\}/);
-  assert.doesNotMatch(page, /natural-earth-land|vector-land|VECTOR_DETAIL_ZOOM_THRESHOLD/);
+  assert.match(atlas, /href="\/data\/natural-earth-2\.jpg"/);
+  assert.match(atlas, /className="terrain-layer"/);
+  assert.match(atlas, /visibleTerrainTiles/);
+  assert.match(atlas, /\/data\/terrain\/\$\{level\.level\}/);
+  assert.doesNotMatch(atlas, /natural-earth-land|vector-land|VECTOR_DETAIL_ZOOM_THRESHOLD/);
   assert.match(css, /\.terrain-layer\s*\{/);
   assert.match(readme, /local tile pyramid/);
   assert.match(manifest, /"width": 21600/);
@@ -72,53 +91,71 @@ test("loads coastline-polished history without overstating inland precision", as
 });
 
 test("focuses the map on civilizations selected from the sidebar", async () => {
-  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  const [page, inspector] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/atlas/components/CivilizationInspector.tsx", import.meta.url), "utf8"),
+  ]);
   assert.match(page, /const focusCivilization = useCallback/);
   assert.match(page, /renderedFeatures\.filter\(\(item\) => item\.name === name\)/);
-  assert.match(page, /onClick=\{\(\) => focusCivilization\(name\)\}/);
+  assert.match(page, /onFocusCivilization=\{focusCivilization\}/);
+  assert.match(inspector, /onClick=\{\(\) => onFocusCivilization\(name\)\}/);
   assert.match(page, /MAP_FOCUS_MIN_VIEW_WIDTH/);
 });
 
 test("provides a sourced territorial portrait and navigable civilization chronology", async () => {
-  const [page, css] = await Promise.all([
-    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+  const [atlas, css] = await Promise.all([
+    readAtlasUi(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
 
-  assert.match(page, /type DetailTab = "overview" \| "timeline" \| "evidence"/);
-  assert.match(page, /role="tablist"/);
-  assert.match(page, /aria-selected=\{detailTab === tab\}/);
-  assert.match(page, /\["ArrowLeft", "ArrowRight", "Home", "End"\]/);
-  assert.match(page, /className="territory-portrait"/);
-  assert.match(page, /preserveAspectRatio="xMidYMid meet"/);
-  assert.match(page, /Territorial portrait/);
-  assert.match(page, /Historical Basemaps \{formatAtlasYear\(snapshot\)\} geometry/);
-  assert.ok(page.includes('href="/data/LICENSE-GPL-3.0.txt"'));
-  assert.match(page, /André Ourednik and contributors/);
-  assert.match(page, /coastline-refined by Chronicle Atlas/);
-  assert.match(page, /HISTORICAL CHRONOLOGY/);
-  assert.match(page, /chronologyEvents\.map/);
-  assert.match(page, /Referenced statement/);
-  assert.match(page, /Structured claim/);
-  assert.match(page, /competing dates remain visible/);
-  assert.match(page, /View at \{formatHistoricalDate\(event\)\}/);
-  assert.match(page, /map uses \{formatAtlasYear\(snapshotForYear\(event\.date\.year\)\)\} geometry/);
-  assert.match(page, /No structured historical date located/);
-  assert.match(page, /English-language availability is not treated as scholarly consensus/);
-  assert.match(page, /ADDITIONAL LANGUAGE PERSPECTIVES/);
-  assert.match(page, /Cartographic snapshots/);
-  assert.match(page, /These are the century snapshots in which the atlas source records/);
-  assert.match(page, /setYear\(mappedYear\)/);
-  assert.match(page, /focusCivilization\(selected\)/);
-  assert.ok(page.includes('href={`/data/world_${mappedYear}.geojson`}'));
-  assert.match(page, /They are map observations—not inferred founding, peak, or collapse dates/);
-  assert.match(page, /Absence from a snapshot does not by itself prove political or cultural extinction/);
+  assert.match(atlas, /type DetailTab = "overview" \| "timeline" \| "evidence"/);
+  assert.match(atlas, /role="tablist"/);
+  assert.match(atlas, /aria-selected=\{detailTab === tab\}/);
+  assert.match(atlas, /\["ArrowLeft", "ArrowRight", "Home", "End"\]/);
+  assert.match(atlas, /className="territory-portrait"/);
+  assert.match(atlas, /preserveAspectRatio="xMidYMid meet"/);
+  assert.match(atlas, /Territorial portrait/);
+  assert.match(atlas, /Historical Basemaps \{formatAtlasYear\(snapshot\)\} geometry/);
+  assert.ok(atlas.includes('href="/data/LICENSE-GPL-3.0.txt"'));
+  assert.match(atlas, /André Ourednik and contributors/);
+  assert.match(atlas, /coastline-refined by/);
+  assert.match(atlas, /HISTORICAL CHRONOLOGY/);
+  assert.match(atlas, /chronologyEvents\.map/);
+  assert.match(atlas, /Referenced statement/);
+  assert.match(atlas, /Structured claim/);
+  assert.match(atlas, /competing dates remain\s+visible/);
+  assert.match(atlas, /View at \{formatHistoricalDate\(event\)\}/);
+  assert.match(atlas, /snapshotForYear\(event\.date\.year\)/);
+  assert.match(atlas, /No structured historical date located/);
+  assert.match(atlas, /English-language availability is not treated as scholarly consensus/);
+  assert.match(atlas, /ADDITIONAL LANGUAGE PERSPECTIVES/);
+  assert.match(atlas, /Cartographic snapshots/);
+  assert.match(atlas, /These are the century snapshots in which the atlas source records/);
+  assert.match(atlas, /onNavigateToYear\(mappedYear\)/);
+  assert.match(atlas, /if \(selected\) focusCivilization\(selected\)/);
+  assert.ok(atlas.includes('href={`/data/world_${mappedYear}.geojson`}'));
+  assert.match(atlas, /They are map observations—not inferred/);
+  assert.match(atlas, /Absence from a snapshot does not by itself prove/);
   assert.match(css, /\.detail-tabs\s*\{/);
   assert.match(css, /\.historical-events\s*\{/);
   assert.match(css, /\.event-sources\s*\{/);
   assert.match(css, /\.source-coverage\s*\{/);
   assert.match(css, /\.mapped-chronology\s*\{/);
   assert.match(css, /\.territory-portrait svg\s*\{/);
+});
+
+test("keeps the page controller separate from atlas data and presentation", async () => {
+  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  const lineCount = page.split("\n").length;
+
+  assert.ok(lineCount < 1200, `app/page.tsx grew back to ${lineCount} lines`);
+  assert.match(page, /from "\.\/atlas\/config"/);
+  assert.match(page, /from "\.\/atlas\/history"/);
+  assert.match(page, /from "\.\/atlas\/components\/CivilizationInspector"/);
+  assert.match(page, /from "\.\/atlas\/components\/TerrainLayer"/);
+  assert.doesNotMatch(page, /const CIVILIZATION_IMAGES\s*=/);
+  assert.doesNotMatch(page, /function CivilizationInspector\s*\(/);
+  assert.doesNotMatch(page, /function TerrainLayer\s*\(/);
 });
 
 test("combines structured event statements with multilingual provenance without fuzzy attachment", async () => {
@@ -163,8 +200,9 @@ test("reveals crowded territory labels without requiring selection", async () =>
 });
 
 test("uses direction-aware visual zoom without reconciling territory paths per wheel tick", async () => {
-  const [page, css] = await Promise.all([
+  const [page, terrain, css] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/atlas/components/TerrainLayer.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
   const zoomImplementation = page.slice(
@@ -186,8 +224,9 @@ test("uses direction-aware visual zoom without reconciling territory paths per w
   assert.match(zoomImplementation, /factor > 1 \? "out" : "in"/);
   assert.doesNotMatch(css, /is-zooming \.terrain-tile \{ visibility: hidden; \}/);
   assert.match(page, /const baseTerrainTiles = useMemo/);
-  assert.match(page, /\{baseTerrainTiles\.map/);
-  assert.match(page, /className="terrain-tile terrain-base-tile"/);
+  assert.match(page, /baseTiles=\{baseTerrainTiles\}/);
+  assert.match(terrain, /\{baseTiles\.map/);
+  assert.match(terrain, /className="terrain-tile terrain-base-tile"/);
   assert.doesNotMatch(
     zoomImplementation.slice(zoomImplementation.indexOf("const zoomMap")),
     /setMapView\(/,
@@ -218,16 +257,16 @@ test("pans through a composited translation and commits the vector view once", a
 });
 
 test("keeps the map interface polished and keyboard-readable", async () => {
-  const [page, css, layout] = await Promise.all([
-    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+  const [atlas, css, layout] = await Promise.all([
+    readAtlasUi(),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
     readFile(new URL("../app/layout.tsx", import.meta.url), "utf8"),
   ]);
 
-  assert.match(page, /aria-describedby="map-help"/);
-  assert.match(page, /Clear civilization search/);
-  assert.match(page, /No mapped civilization found/);
-  assert.match(page, /aria-pressed=/);
+  assert.match(atlas, /aria-describedby="map-help"/);
+  assert.match(atlas, /Clear civilization search/);
+  assert.match(atlas, /No mapped civilization found/);
+  assert.match(atlas, /aria-pressed=/);
   assert.match(css, /button:focus-visible/);
   assert.match(css, /input\[type="range"\]::-webkit-slider-thumb/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
