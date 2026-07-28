@@ -15,6 +15,7 @@ type Props = {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onResetView: () => void;
+  onOpenInfo: () => void;
 };
 
 export function MapToolbar({
@@ -31,12 +32,19 @@ export function MapToolbar({
   onZoomIn,
   onZoomOut,
   onResetView,
+  onOpenInfo,
 }: Props) {
   return (
-    <div className="map-toolbar">
-      <div className="year-control">
-        <strong>{year.toLocaleString()} CE</strong>
-        <span>{snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot</span>
+    <header className="map-toolbar">
+      <div className="atlas-identity">
+        <a className="brand" href="#map" aria-label="Chronicle Atlas home">
+          Chronicle Atlas
+        </a>
+        <span className="toolbar-divider" aria-hidden="true" />
+        <div className="year-control">
+          <strong>{year.toLocaleString()} CE</strong>
+          <span>{snapshot === 0 ? "1 BCE" : `${snapshot} CE`} snapshot</span>
+        </div>
       </div>
       <div className="map-actions">
         <div className="layer-controls" aria-label="Map layers">
@@ -82,8 +90,10 @@ export function MapToolbar({
             ↺
           </button>
         </div>
+        <button className="method-link" onClick={onOpenInfo}>
+          About
+        </button>
       </div>
-    </div>
+    </header>
   );
 }
-

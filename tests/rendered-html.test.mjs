@@ -46,6 +46,36 @@ test("server-renders Chronicle Atlas as the primary interface", async () => {
   assert.doesNotMatch(html, /Your site is taking shape|react-loading-skeleton/);
 });
 
+test("keeps map chrome compact and civilization search optional", async () => {
+  const [page, toolbar, inspector, css] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(
+      new URL("../app/atlas/components/MapToolbar.tsx", import.meta.url),
+      "utf8",
+    ),
+    readFile(
+      new URL(
+        "../app/atlas/components/CivilizationInspector.tsx",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+
+  assert.doesNotMatch(page, /className="topbar"/);
+  assert.match(toolbar, /className="atlas-identity"/);
+  assert.match(toolbar, /className="brand"/);
+  assert.match(toolbar, /className="map-actions"/);
+  assert.match(toolbar, /onClick=\{onOpenInfo\}/);
+  assert.match(inspector, /const \[isSearchOpen, setIsSearchOpen\]/);
+  assert.match(inspector, /isSearchOpen \? \(/);
+  assert.match(inspector, /aria-expanded=\{isSearchOpen\}/);
+  assert.match(inspector, /if \(event\.key === "Escape"\)/);
+  assert.match(css, /\.atlas-grid \{[^}]*height: 100vh/);
+  assert.match(css, /\.map-toolbar \{[^}]*height: 58px/);
+});
+
 test("ships adaptive high-resolution terrain tiles with a lightweight fallback", async () => {
   const [atlas, css, readme, packageJson, terrain, manifest] = await Promise.all([
     readAtlasUi(),

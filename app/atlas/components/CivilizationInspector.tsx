@@ -72,9 +72,11 @@ export function CivilizationInspector({
   onNavigateToYear,
 }: Props) {
   const [search, setSearch] = useState("");
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [detailHeight, setDetailHeight] = useState(DETAIL_DEFAULT);
   const [isResizingDetail, setIsResizingDetail] = useState(false);
   const inspectorRef = useRef<HTMLElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const detailResizeStart = useRef<{ clientY: number; height: number } | null>(
     null,
   );
@@ -119,6 +121,10 @@ export function CivilizationInspector({
     );
   }, [detailHeight]);
 
+  useEffect(() => {
+    if (isSearchOpen) searchInputRef.current?.focus();
+  }, [isSearchOpen]);
+
   const visibleCivilizations = useMemo(() => {
     const term = search.trim().toLowerCase();
     if (!term) return civilizations;
@@ -133,37 +139,63 @@ export function CivilizationInspector({
       className={`inspector ${isResizingDetail ? "is-resizing-detail" : ""}`}
       style={{ "--detail-height": `${detailHeight}px` } as CSSProperties}
     >
-      <div className="inspector-head">
-        <span>Mapped civilizations</span>
+      <div className={`inspector-head ${isSearchOpen ? "is-searching" : ""}`}>
+        {isSearchOpen ? (
+          <label className="search-box" aria-label="Find a civilization">
+            <input
+              ref={searchInputRef}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setSearch("");
+                  setIsSearchOpen(false);
+                }
+              }}
+              placeholder="Find a civilization…"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                aria-label="Clear civilization search"
+              >
+                ×
+              </button>
+            )}
+          </label>
+        ) : (
+          <span>
+            Mapped civilizations{" "}
+            <span className="civilization-count">{civilizations.length}</span>
+          </span>
+        )}
         <div className="inspector-head-actions">
-          <span className="civilization-count">{civilizations.length}</span>
-          <button
-            onClick={onToggleSidebarWidth}
-            aria-label={
-              sidebarWidth > 440 ? "Reset sidebar width" : "Expand sidebar"
-            }
-          >
-            {sidebarWidth > 440 ? "Reset" : "Widen"}
-          </button>
-        </div>
-      </div>
-
-      <label className="search-box" aria-label="Find a civilization">
-        <input
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="Find a civilization…"
-        />
-        {search && (
           <button
             type="button"
-            onClick={() => setSearch("")}
-            aria-label="Clear civilization search"
+            onClick={() => {
+              if (isSearchOpen) setSearch("");
+              setIsSearchOpen((open) => !open);
+            }}
+            aria-label={
+              isSearchOpen ? "Close civilization search" : "Find a civilization"
+            }
+            aria-expanded={isSearchOpen}
           >
-            ×
+            {isSearchOpen ? "Close" : "Find"}
           </button>
-        )}
-      </label>
+          {!isSearchOpen && (
+            <button
+              onClick={onToggleSidebarWidth}
+              aria-label={
+                sidebarWidth > 440 ? "Reset sidebar width" : "Expand sidebar"
+              }
+            >
+              {sidebarWidth > 440 ? "Reset" : "Widen"}
+            </button>
+          )}
+        </div>
+      </div>
 
       <div className="civilization-list" aria-live="polite">
         {visibleCivilizations.map(({ name, regions }) => (

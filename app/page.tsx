@@ -810,13 +810,6 @@ export default function Home() {
 
   return (
     <main className="atlas-shell">
-      <header className="topbar">
-        <a className="brand" href="#map" aria-label="Chronicle Atlas home">
-          <span>Chronicle Atlas</span>
-        </a>
-        <button className="method-link" onClick={openInfo}>About</button>
-      </header>
-
       <section
         className={`atlas-grid ${isResizingSidebar ? "is-resizing" : ""}`}
         id="map"
@@ -837,6 +830,7 @@ export default function Home() {
             onZoomIn={() => zoomMap(0.58)}
             onZoomOut={() => zoomMap(1.72)}
             onResetView={resetMapView}
+            onOpenInfo={openInfo}
           />
 
           <div className="map-stage">
