@@ -385,7 +385,7 @@ export async function GET(request: NextRequest) {
           {
             title: "Local dataset methodology and provenance",
             publisher: "Chronicle Atlas",
-            url: "/data/README.md",
+            url: "/methodology",
             note: "Locally archived snapshot convention, processing notes, licenses, and upstream attribution.",
           },
           {

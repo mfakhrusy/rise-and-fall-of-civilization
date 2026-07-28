@@ -97,7 +97,7 @@ export function datasetBrief(name: string, snapshot: number): CivilizationBrief 
       {
         title: "Local dataset methodology and provenance",
         publisher: "Chronicle Atlas",
-        url: "/data/README.md",
+        url: "/methodology",
         note: "Locally archived snapshot convention, processing notes, licenses, and upstream attribution.",
       },
       {
@@ -194,4 +194,3 @@ export const formatHistoricalDate = (event: HistoricalEvent) => {
   // label itself. "c." is reserved for an explicit approximation qualifier.
   return approximate ? `c. ${label}` : label;
 };
-

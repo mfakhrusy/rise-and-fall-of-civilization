@@ -173,10 +173,13 @@ export function CivilizationOverview({
                 <a
                   key={source.url}
                   href={source.url}
-                  target="_blank"
-                  rel="noreferrer"
+                  target={source.url.startsWith("/") ? undefined : "_blank"}
+                  rel={source.url.startsWith("/") ? undefined : "noreferrer"}
                 >
-                  <strong>{source.title} ↗</strong>
+                  <strong>
+                    {source.title}
+                    {!source.url.startsWith("/") && " ↗"}
+                  </strong>
                   <small>
                     {source.publisher} · {source.note}
                   </small>
@@ -189,4 +192,3 @@ export function CivilizationOverview({
     </div>
   );
 }
-

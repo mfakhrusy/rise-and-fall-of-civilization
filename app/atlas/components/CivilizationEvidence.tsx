@@ -70,15 +70,14 @@ export function CivilizationEvidence({
       )}
       <div className="source-list compact">
         <span>MAP METHODOLOGY</span>
-        <a href="/data/README.md" target="_blank" rel="noreferrer">
-          <strong>Local dataset methodology and provenance ↗</strong>
+        <a href="/methodology">
+          <strong>How this map is constructed</strong>
           <small>
-            Processing decisions, licenses, snapshot convention, and upstream
-            attribution.
+            Read the processing decisions, uncertainty guidance, timeline
+            convention, licenses, and upstream attribution.
           </small>
         </a>
       </div>
     </section>
   );
 }
-

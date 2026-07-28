@@ -21,13 +21,15 @@ async function readAtlasUi() {
   )).join("\n");
 }
 
-async function render() {
+async function render(pathname = "/") {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
 
   return worker.fetch(
-    new Request("http://localhost/", { headers: { accept: "text/html" } }),
+    new Request(`http://localhost${pathname}`, {
+      headers: { accept: "text/html" },
+    }),
     { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
     { waitUntil() {}, passThroughOnException() {} },
   );
@@ -44,6 +46,36 @@ test("server-renders Chronicle Atlas as the primary interface", async () => {
   assert.match(html, /aria-label="Map layers"/);
   assert.match(html, /Approximate historical boundaries/);
   assert.doesNotMatch(html, /Your site is taking shape|react-loading-skeleton/);
+});
+
+test("renders map methodology as a readable application page", async () => {
+  const [response, evidence, history, route] = await Promise.all([
+    render("/methodology"),
+    readFile(
+      new URL(
+        "../app/atlas/components/CivilizationEvidence.tsx",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+    readFile(new URL("../app/atlas/history.ts", import.meta.url), "utf8"),
+    readFile(
+      new URL("../app/api/civilization/route.ts", import.meta.url),
+      "utf8",
+    ),
+  ]);
+
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /Map methodology and data provenance/);
+  assert.match(html, /Read these boundaries as historical orientation/);
+  assert.match(html, /Historical Basemaps by André Ourednik/);
+  assert.match(html, /Coastline refinement/);
+  assert.match(html, /Timeline convention/);
+  assert.match(evidence, /href="\/methodology"/);
+  assert.match(history, /url: "\/methodology"/);
+  assert.match(route, /url: "\/methodology"/);
+  assert.doesNotMatch(`${evidence}\n${history}\n${route}`, /\/data\/README\.md/);
 });
 
 test("keeps map chrome compact and civilization search optional", async () => {
