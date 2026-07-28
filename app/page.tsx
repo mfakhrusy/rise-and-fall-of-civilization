@@ -57,6 +57,7 @@ type CivilizationBrief = {
 };
 
 type DetailTab = "overview" | "timeline" | "evidence";
+type ZoomRenderMode = "in" | "out";
 
 const SNAPSHOTS = Array.from({ length: 11 }, (_, index) => index * 100);
 const MAP_WIDTH = 1200;
@@ -335,6 +336,11 @@ export default function Home() {
   // The temporary compositor transform is always relative to the last
   // declarative SVG viewBox, not to an intermediate wheel event.
   const zoomBaseView = useRef<MapView | null>(null);
+  // Zoom-in and zoom-out need different rendering strategies. Scaling up a
+  // cached viewport is cheap, but scaling it down reveals geography Chrome
+  // never rasterized. Remember the active direction so a reversal can commit
+  // the current visual view before switching strategies.
+  const zoomRenderMode = useRef<ZoomRenderMode | null>(null);
   const sidebarResizeStart = useRef<{ clientX: number; width: number } | null>(null);
   const detailResizeStart = useRef<{ clientY: number; height: number } | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
@@ -788,12 +794,13 @@ export default function Home() {
     pendingZoomView.current = null;
     wheelViewportRect.current = null;
     zoomBaseView.current = null;
+    zoomRenderMode.current = null;
     mapViewRef.current = view;
     if (mapContentRef.current) {
       mapContentRef.current.style.transform = "";
     }
     if (svgRef.current) {
-      svgRef.current.classList.remove("is-zooming");
+      svgRef.current.classList.remove("is-zooming", "is-zooming-out");
       svgRef.current.setAttribute("viewBox", `${view.x} ${view.y} ${view.width} ${view.height}`);
     }
     setMapView(view);
@@ -877,8 +884,8 @@ export default function Home() {
    *
    * During continuous wheel input, committing `mapView` on every event makes
    * React revisit the territory layer and recompute terrain/label visibility.
-   * The SVG can zoom smoothly by changing only its viewBox; expensive derived
-   * work is deferred until 120 ms after the final wheel event.
+   * The visual view is updated outside React; expensive derived work is
+   * deferred until 180 ms after the final wheel event.
    */
   const flushZoomView = useCallback(() => {
     if (zoomFrame.current !== null) window.cancelAnimationFrame(zoomFrame.current);
@@ -893,35 +900,60 @@ export default function Home() {
       if (mapContentRef.current) {
         mapContentRef.current.style.transform = "";
       }
-      svgRef.current?.classList.remove("is-zooming");
+      svgRef.current?.classList.remove("is-zooming", "is-zooming-out");
       mapViewRef.current = nextView;
       setMapView(nextView);
     }
     pendingZoomView.current = null;
     wheelViewportRect.current = null;
     zoomBaseView.current = null;
+    zoomRenderMode.current = null;
     zoomFrame.current = null;
     zoomCommitTimer.current = null;
   }, []);
 
-  const queueZoomView = useCallback((view: MapView) => {
+  const queueZoomView = useCallback((view: MapView, mode: ZoomRenderMode) => {
+    // Trackpads can reverse direction without ending the wheel stream. Commit
+    // the exact current view before changing render modes; otherwise the
+    // zoom-in matrix and zoom-out viewBox would be based on different origins.
+    if (zoomRenderMode.current && zoomRenderMode.current !== mode) {
+      flushZoomView();
+    }
+
     if (!zoomBaseView.current) {
       zoomBaseView.current = mapViewRef.current;
-      svgRef.current?.classList.add("is-zooming");
+      zoomRenderMode.current = mode;
+      if (svgRef.current) {
+        svgRef.current.classList.add("is-zooming");
+        svgRef.current.classList.toggle("is-zooming-out", mode === "out");
+      }
     }
     pendingZoomView.current = view;
     mapViewRef.current = view;
 
     // Trackpads can emit wheel events much faster than the display refreshes.
-    // One composited transform per animation frame is sufficient and drops
-    // redundant intermediate views without re-rasterizing every SVG path.
+    // One visual update per animation frame is sufficient and drops redundant
+    // intermediate views.
     if (zoomFrame.current === null) {
       zoomFrame.current = window.requestAnimationFrame(() => {
         const nextView = pendingZoomView.current;
-        if (nextView && mapContentRef.current) {
-          // The SVG keeps rendering the last committed viewBox while its single
-          // content group is scaled/translated. This is much cheaper than
-          // asking the renderer to retessellate hundreds of vector paths.
+        const currentMode = zoomRenderMode.current;
+        if (nextView && currentMode === "out" && svgRef.current) {
+          // A composited zoom-out shrinks a surface rasterized only for the old
+          // close-up. The newly visible world then checkerboards gray while
+          // Chrome repaints it. Expand the real viewBox instead and let CSS
+          // suppress high-resolution terrain tiles during the gesture. The
+          // always-loaded full-world fallback can cover every new frame.
+          if (mapContentRef.current) mapContentRef.current.style.transform = "";
+          svgRef.current.setAttribute(
+            "viewBox",
+            `${nextView.x} ${nextView.y} ${nextView.width} ${nextView.height}`,
+          );
+        } else if (nextView && mapContentRef.current) {
+          // Zoom-in only magnifies already visible pixels, so keeping the last
+          // committed viewBox and transforming one promoted group avoids
+          // retessellating hundreds of vector paths without exposing a blank
+          // offscreen area.
           const committed = zoomBaseView.current ?? mapViewRef.current;
           const scale = committed.width / nextView.width;
           const translateX = committed.x - scale * nextView.x;
@@ -956,7 +988,10 @@ export default function Home() {
     const widthRatio = nextWidth / current.width;
     const x = Math.max(0, Math.min(MAP_WIDTH - nextWidth, anchorX - (anchorX - current.x) * widthRatio));
     const y = Math.max(0, Math.min(MAP_HEIGHT - nextHeight, anchorY - (anchorY - current.y) * widthRatio));
-    queueZoomView({ x, y, width: nextWidth, height: nextHeight });
+    queueZoomView(
+      { x, y, width: nextWidth, height: nextHeight },
+      factor > 1 ? "out" : "in",
+    );
   }, [queueZoomView]);
 
   const resetMapView = useCallback(() => {

@@ -84,6 +84,13 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .map-stage svg:is(.is-zooming, .is-panning) .terrain-layer { clip-path: none; }
 .terrain-layer { opacity: .78; }
 .terrain-tile { pointer-events: none; }
+/* High-resolution tiles are windowed around the settled view. A fast zoom-out
+   can reveal dozens of tiles that were never rasterized, while even zoom-in
+   can occasionally cross a resolution level and replace several tiles at
+   once. Both cases can produce a gray repaint frame. During any wheel gesture
+   the single, already-loaded full-world fallback is deliberately used instead.
+   Detailed local tiles return after the 180 ms zoom commit. */
+.map-stage svg.is-zooming .terrain-tile { visibility: hidden; }
 .sphere { fill: rgba(7,25,31,.12); stroke: rgba(229,235,218,.48); stroke-width: .8; vector-effect: non-scaling-stroke; }
 .graticule { fill: none; stroke: rgba(234,238,226,.16); stroke-width: .5; vector-effect: non-scaling-stroke; }
 .territory { stroke: rgba(7,25,31,.9); stroke-width: .7; vector-effect: non-scaling-stroke; opacity: .68; transition: opacity 120ms var(--ease-out); cursor: default; }

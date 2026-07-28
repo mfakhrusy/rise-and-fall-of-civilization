@@ -162,7 +162,7 @@ test("reveals crowded territory labels without requiring selection", async () =>
   assert.match(page, /onFocus=\{\(\) =>/);
 });
 
-test("coalesces continuous zoom without reconciling territory paths per wheel tick", async () => {
+test("uses direction-aware visual zoom without reconciling territory paths per wheel tick", async () => {
   const [page, css] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
@@ -177,10 +177,14 @@ test("coalesces continuous zoom without reconciling territory paths per wheel ti
   assert.match(zoomImplementation, /pendingZoomView\.current \?\? mapViewRef\.current/);
   assert.match(zoomImplementation, /wheelViewportRect\.current \?\?/);
   assert.match(zoomImplementation, /classList\.add\("is-zooming"\)/);
+  assert.match(zoomImplementation, /classList\.toggle\("is-zooming-out", mode === "out"\)/);
   assert.match(css, /\.map-content[\s\S]*will-change: transform/);
   assert.match(css, /svg:is\(\.is-zooming, \.is-panning\) \.civilization-labels/);
   assert.match(zoomImplementation, /`matrix\(\$\{scale\}/);
-  assert.match(zoomImplementation, /queueZoomView\(\{ x, y, width: nextWidth, height: nextHeight \}\)/);
+  assert.match(zoomImplementation, /currentMode === "out"/);
+  assert.match(zoomImplementation, /svgRef\.current\.setAttribute\([\s\S]*"viewBox"/);
+  assert.match(zoomImplementation, /factor > 1 \? "out" : "in"/);
+  assert.match(css, /svg\.is-zooming \.terrain-tile \{ visibility: hidden; \}/);
   assert.doesNotMatch(
     zoomImplementation.slice(zoomImplementation.indexOf("const zoomMap")),
     /setMapView\(/,

@@ -106,16 +106,21 @@ the gesture ends. Reintroducing a state update on every `pointermove` causes
 React to reconcile the territory layer repeatedly and materially reduces frame
 rate.
 
-Continuous wheel zoom follows the same rule. Wheel events update a pending view
-ref and coalesce a temporary transform on the single `.map-content` group to one
-per animation frame. The stable SVG `viewBox` allows the browser to composite
-the active gesture instead of retessellating every vector path. React state, the
-exact `viewBox`, terrain-tile selection, constant-screen-size labels, and city
-sizing update once 180 ms after input settles. The territory ReactElement array
-is memoized because its geometry does not depend on zoom. This intentionally
-permits the existing terrain and labels to scale for the brief active gesture;
-replacing the transform/debounce with per-wheel state commits restores the
-original zoom jank.
+Continuous wheel zoom is direction-aware. Wheel events update a pending view ref
+and coalesce visual work to one update per animation frame, while React state
+still commits only 180 ms after input settles. Zoom-in transforms the single
+promoted `.map-content` group: it only magnifies already-visible pixels, so the
+stable SVG `viewBox` avoids unnecessary vector retessellation. Zoom-out updates
+the real SVG `viewBox` imperatively because shrinking the close-up compositor
+surface exposes offscreen regions Chrome has not rasterized and produces gray
+checkerboarding. High-resolution windowed terrain tiles are hidden during both
+zoom directions because an inward resolution-level change can also replace
+several tiles in one frame. The already-loaded full-world fallback supplies
+continuous coverage until the exact view commits and appropriate tiles return.
+A direction reversal first commits the current visual view so the two
+coordinate bases cannot conflict. The territory ReactElement array remains
+memoized because its geometry does not depend on zoom. Reintroducing per-wheel
+React state updates restores the original zoom jank.
 
 Pointer capture keeps a drag alive outside the SVG. A movement threshold
 distinguishes a pan from a click so releasing after a drag does not select the
