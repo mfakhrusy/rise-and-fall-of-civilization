@@ -184,7 +184,10 @@ test("uses direction-aware visual zoom without reconciling territory paths per w
   assert.match(zoomImplementation, /currentMode === "out"/);
   assert.match(zoomImplementation, /svgRef\.current\.setAttribute\([\s\S]*"viewBox"/);
   assert.match(zoomImplementation, /factor > 1 \? "out" : "in"/);
-  assert.match(css, /svg\.is-zooming \.terrain-tile \{ visibility: hidden; \}/);
+  assert.doesNotMatch(css, /is-zooming \.terrain-tile \{ visibility: hidden; \}/);
+  assert.match(page, /const baseTerrainTiles = useMemo/);
+  assert.match(page, /\{baseTerrainTiles\.map/);
+  assert.match(page, /className="terrain-tile terrain-base-tile"/);
   assert.doesNotMatch(
     zoomImplementation.slice(zoomImplementation.indexOf("const zoomMap")),
     /setMapView\(/,

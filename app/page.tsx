@@ -76,6 +76,28 @@ const TERRAIN_LEVELS = [
   { level: 3, width: 10800, height: 5400, columns: 22, rows: 11 },
   { level: 4, width: 21600, height: 10800, columns: 43, rows: 22 },
 ] as const;
+type TerrainLevel = (typeof TERRAIN_LEVELS)[number];
+type TerrainBounds = { x: number; y: number; width: number; height: number };
+
+const terrainTile = (
+  level: TerrainLevel,
+  row: number,
+  column: number,
+  bounds: TerrainBounds,
+) => {
+  const sourceX = column * TERRAIN_TILE_SIZE;
+  const sourceY = row * TERRAIN_TILE_SIZE;
+  const sourceWidth = Math.min(TERRAIN_TILE_SIZE, level.width - sourceX);
+  const sourceHeight = Math.min(TERRAIN_TILE_SIZE, level.height - sourceY);
+  return {
+    key: `${level.level}-${row}-${column}`,
+    href: `/data/terrain/${level.level}/${row}/${column}.jpg`,
+    x: bounds.x + (sourceX / level.width) * bounds.width,
+    y: bounds.y + (sourceY / level.height) * bounds.height,
+    width: (sourceWidth / level.width) * bounds.width,
+    height: (sourceHeight / level.height) * bounds.height,
+  };
+};
 const CITY_ZOOM_THRESHOLD = 1.5;
 const SIDEBAR_DEFAULT = 360;
 const SIDEBAR_MIN = 320;
@@ -538,6 +560,19 @@ export default function Home() {
       height: bottomRight[1] - topLeft[1],
     };
   }, [projection]);
+  const baseTerrainTiles = useMemo(() => {
+    // Keep a complete, modest-resolution world permanently mounted. Unlike the
+    // old monolithic fallback, these six local tiles have the same color and
+    // crop as every detailed pyramid level. They remain decoded underneath the
+    // windowed detail layer, so a rapid zoom-out never exposes a gray placeholder
+    // while Chrome paints geography that was outside the previous viewport.
+    const level = TERRAIN_LEVELS[0];
+    return Array.from({ length: level.rows }, (_, row) =>
+      Array.from({ length: level.columns }, (_, column) =>
+        terrainTile(level, row, column, terrainBounds),
+      ),
+    ).flat();
+  }, [terrainBounds]);
   const visibleTerrainTiles = useMemo(() => {
     // The terrain uses the same equirectangular world bounds as the SVG. A
     // conventional Web-Mercator tile service would drift away from historical
@@ -545,6 +580,9 @@ export default function Home() {
     // in SVG user units.
     const levelIndex = terrainLevelForZoom(zoomLevel, TERRAIN_LEVELS.length);
     const level = TERRAIN_LEVELS[levelIndex];
+    // Level zero is already represented by the persistent base layer. Avoid
+    // mounting identical SVG images twice at the global view.
+    if (levelIndex === 0) return [];
     const pixelLeft = ((mapView.x - terrainBounds.x) / terrainBounds.width) * level.width;
     const pixelTop = ((mapView.y - terrainBounds.y) / terrainBounds.height) * level.height;
     const pixelRight = ((mapView.x + mapView.width - terrainBounds.x) / terrainBounds.width) * level.width;
@@ -565,18 +603,7 @@ export default function Home() {
 
     for (let row = firstRow; row <= lastRow; row += 1) {
       for (let column = firstColumn; column <= lastColumn; column += 1) {
-        const sourceX = column * TERRAIN_TILE_SIZE;
-        const sourceY = row * TERRAIN_TILE_SIZE;
-        const sourceWidth = Math.min(TERRAIN_TILE_SIZE, level.width - sourceX);
-        const sourceHeight = Math.min(TERRAIN_TILE_SIZE, level.height - sourceY);
-        tiles.push({
-          key: `${level.level}-${row}-${column}`,
-          href: `/data/terrain/${level.level}/${row}/${column}.jpg`,
-          x: terrainBounds.x + (sourceX / level.width) * terrainBounds.width,
-          y: terrainBounds.y + (sourceY / level.height) * terrainBounds.height,
-          width: (sourceWidth / level.width) * terrainBounds.width,
-          height: (sourceHeight / level.height) * terrainBounds.height,
-        });
+        tiles.push(terrainTile(level, row, column, terrainBounds));
       }
     }
 
@@ -941,9 +968,9 @@ export default function Home() {
         if (nextView && currentMode === "out" && svgRef.current) {
           // A composited zoom-out shrinks a surface rasterized only for the old
           // close-up. The newly visible world then checkerboards gray while
-          // Chrome repaints it. Expand the real viewBox instead and let CSS
-          // suppress high-resolution terrain tiles during the gesture. The
-          // always-loaded full-world fallback can cover every new frame.
+          // Chrome repaints it. Expand the real viewBox instead; the persistent
+          // six-tile world base covers newly exposed geography while the
+          // detailed window remains visible above it.
           if (mapContentRef.current) mapContentRef.current.style.transform = "";
           svgRef.current.setAttribute(
             "viewBox",
@@ -1211,10 +1238,22 @@ export default function Home() {
                       height={terrainBounds.height}
                       preserveAspectRatio="none"
                     />
+                    {baseTerrainTiles.map((tile) => (
+                      <image
+                        key={`base-${tile.key}`}
+                        className="terrain-tile terrain-base-tile"
+                        href={tile.href}
+                        x={tile.x}
+                        y={tile.y}
+                        width={tile.width}
+                        height={tile.height}
+                        preserveAspectRatio="none"
+                      />
+                    ))}
                     {visibleTerrainTiles.map((tile) => (
                       <image
                         key={tile.key}
-                        className="terrain-tile"
+                        className="terrain-tile terrain-detail-tile"
                         href={tile.href}
                         x={tile.x}
                         y={tile.y}

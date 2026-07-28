@@ -113,14 +113,16 @@ promoted `.map-content` group: it only magnifies already-visible pixels, so the
 stable SVG `viewBox` avoids unnecessary vector retessellation. Zoom-out updates
 the real SVG `viewBox` imperatively because shrinking the close-up compositor
 surface exposes offscreen regions Chrome has not rasterized and produces gray
-checkerboarding. High-resolution windowed terrain tiles are hidden during both
-zoom directions because an inward resolution-level change can also replace
-several tiles in one frame. The already-loaded full-world fallback supplies
-continuous coverage until the exact view commits and appropriate tiles return.
-A direction reversal first commits the current visual view so the two
-coordinate bases cannot conflict. The territory ReactElement array remains
-memoized because its geometry does not depend on zoom. Reintroducing per-wheel
-React state updates restores the original zoom jank.
+checkerboarding. Six level-zero terrain tiles covering the complete world remain
+mounted and decoded underneath the windowed detailed layer. They use the same
+source pyramid and color treatment as the detailed tiles, so newly exposed
+geography has real terrain coverage immediately instead of the visibly gray
+legacy fallback. Existing detail tiles stay visible throughout the gesture.
+After the exact view commits, React replaces only the windowed detail layer. A
+direction reversal first commits the current visual view so the two coordinate
+bases cannot conflict. The territory ReactElement array remains memoized because
+its geometry does not depend on zoom. Reintroducing per-wheel React state
+updates restores the original zoom jank.
 
 Pointer capture keeps a drag alive outside the SVG. A movement threshold
 distinguishes a pan from a click so releasing after a drag does not select the
