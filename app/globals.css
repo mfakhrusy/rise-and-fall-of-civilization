@@ -378,7 +378,15 @@ input[type="range"]:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 4px var(
   .timeline { min-height: 68px; padding: 8px 13px 7px; gap: 13px; }
   .play-button { width: 42px; height: 42px; }
   input[type="range"] { min-height: 28px; }
-  .ticks span:nth-child(even) { display: none; }
+  /* Six evenly spaced anchors keep the longer 0–1500 scale legible on phones.
+     The endpoint is explicit; hiding every even label would remove 1500. */
+  .ticks span { display: none; }
+  .ticks span:nth-child(1),
+  .ticks span:nth-child(4),
+  .ticks span:nth-child(7),
+  .ticks span:nth-child(10),
+  .ticks span:nth-child(13),
+  .ticks span:last-child { display: inline; }
   .inspector-head { padding: 9px 12px 9px 16px; }
   .selection-card { order: 2; height: auto; max-height: none; padding: 20px 18px 24px; }
   .detail-tabs { top: 0; margin-inline: -6px; }

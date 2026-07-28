@@ -45,7 +45,7 @@ the page cannot silently become a monolith again.
 
 ## Time model
 
-The timeline accepts decades from 0 through 1000, while historical polygons
+The timeline accepts decades from 0 through 1500, while historical polygons
 exist at century intervals. `snapshotForYear` selects the latest century at or
 before the chosen decade. This is a display interpolation, not evidence that a
 boundary remained unchanged for the whole century.

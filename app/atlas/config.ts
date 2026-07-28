@@ -1,6 +1,10 @@
 import type { TerrainBounds, TerrainTile } from "./types";
+import { ATLAS_YEAR_MAX } from "../map-logic";
 
-export const SNAPSHOTS = Array.from({ length: 11 }, (_, index) => index * 100);
+export const SNAPSHOTS = Array.from(
+  { length: ATLAS_YEAR_MAX / 100 + 1 },
+  (_, index) => index * 100,
+);
 export const MAP_WIDTH = 1200;
 export const MAP_HEIGHT = 560;
 export const MAP_MIN_VIEW_WIDTH = 60;
@@ -79,4 +83,3 @@ export const colorFor = (name: string | null) => {
   }
   return FEATURE_COLORS[hash % FEATURE_COLORS.length];
 };
-

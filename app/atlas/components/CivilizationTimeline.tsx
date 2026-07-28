@@ -110,7 +110,8 @@ export function CivilizationTimeline({
                     </button>
                   ) : (
                     <p className="event-outside-range">
-                      Outside the current 0–1000 CE map range.
+                      Outside the current {ATLAS_YEAR_MIN}–{ATLAS_YEAR_MAX} CE
+                      map range.
                     </p>
                   )}
                   <details className="event-sources">
@@ -290,4 +291,3 @@ export function CivilizationTimeline({
     </section>
   );
 }
-

@@ -29,7 +29,7 @@ export function YearTimeline({
       </button>
       <div className="range-wrap">
         <input
-          aria-label="Year from 0 to 1000 CE"
+          aria-label={`Year from ${ATLAS_YEAR_MIN} to ${ATLAS_YEAR_MAX} CE`}
           type="range"
           min={ATLAS_YEAR_MIN}
           max={ATLAS_YEAR_MAX}
@@ -46,4 +46,3 @@ export function YearTimeline({
     </div>
   );
 }
-

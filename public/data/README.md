@@ -3,6 +3,9 @@
 The `world_*.geojson` snapshots are from André Ourednik's
 [Historical Basemaps](https://github.com/aourednik/historical-basemaps)
 collection and are distributed under GPL-3.0. See `LICENSE-GPL-3.0.txt`.
+The 1100–1500 CE expansion is pinned to upstream revision
+[`62d8f1a03a71f2d3ff17f2d166f7553f256bce68`](https://github.com/aourednik/historical-basemaps/commit/62d8f1a03a71f2d3ff17f2d166f7553f256bce68);
+the archived file hashes are enforced by the integrity tests.
 
 The `polished/world_*.geojson` snapshots preserve those historical features
 and inland boundaries while clipping their coast-facing edges to vendored
@@ -16,7 +19,7 @@ removed. Regenerate these files with `npm run data:polish`.
 
 `world_0.geojson` uses the source's 1 BCE snapshot because the historical
 calendar has no year zero. The remaining files are century snapshots from
-100 CE through 1000 CE.
+100 CE through 1500 CE.
 
 The terrain layer is a local tile pyramid derived from
 [Natural Earth II with Shaded Relief and Water](https://www.naturalearthdata.com/downloads/10m-raster-data/10m-natural-earth-2/).

@@ -41,6 +41,7 @@ import { TerrainLayer } from "./atlas/components/TerrainLayer";
 import { YearTimeline } from "./atlas/components/YearTimeline";
 import { HISTORICAL_CITIES, type HistoricalCity } from "./cities";
 import {
+  ATLAS_YEAR_MAX,
   fitViewToBounds,
   type MapView,
   mapViewportMetrics,
@@ -215,11 +216,11 @@ export default function Home() {
     if (!isPlaying) return;
     const timer = window.setInterval(() => {
       setYear((current) => {
-        if (current >= 1000) {
+        if (current >= ATLAS_YEAR_MAX) {
           setIsPlaying(false);
-          return 1000;
+          return ATLAS_YEAR_MAX;
         }
-        return Math.min(1000, current + 10);
+        return Math.min(ATLAS_YEAR_MAX, current + 10);
       });
     }, 220);
     return () => window.clearInterval(timer);

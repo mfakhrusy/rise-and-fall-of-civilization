@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ATLAS_YEAR_MAX } from "../map-logic";
 
 export const metadata: Metadata = {
   title: "Map methodology and provenance — Chronicle Atlas",
@@ -7,19 +8,10 @@ export const metadata: Metadata = {
     "How Chronicle Atlas prepares, dates, displays, and attributes its historical map data.",
 };
 
-const snapshots = [
-  "1 BCE",
-  "100 CE",
-  "200 CE",
-  "300 CE",
-  "400 CE",
-  "500 CE",
-  "600 CE",
-  "700 CE",
-  "800 CE",
-  "900 CE",
-  "1000 CE",
-];
+const snapshots = Array.from(
+  { length: ATLAS_YEAR_MAX / 100 + 1 },
+  (_, index) => (index === 0 ? "1 BCE" : `${index * 100} CE`),
+);
 
 export default function MethodologyPage() {
   return (
@@ -88,7 +80,7 @@ export default function MethodologyPage() {
         <section>
           <h2>Timeline convention</h2>
           <p>
-            The interface accepts decade-level dates from 0 through 1000 CE,
+            The interface accepts decade-level dates from 0 through 1500 CE,
             while the boundary source provides century snapshots. The map uses
             the latest available snapshot at or before the selected year.
             Moving the slider to 410 CE therefore displays the 400 CE geometry.
@@ -145,7 +137,7 @@ export default function MethodologyPage() {
 
         <footer className="methodology-footer">
           <Link href="/">Return to the atlas</Link>
-          <span>Chronicle Atlas · First millennium CE</span>
+          <span>Chronicle Atlas · 0–1500 CE</span>
         </footer>
       </article>
     </main>

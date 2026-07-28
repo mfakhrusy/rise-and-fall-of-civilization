@@ -2,7 +2,7 @@
 
 Chronicle Atlas is an interactive browser map for exploring civilizations,
 polities, peoples, and cultural regions from the beginning of the Common Era
-through 1000 CE. The map is the primary interface: choose a decade, zoom or
+through 1500 CE. The map is the primary interface: choose a decade, zoom or
 drag, select a territory or city, and inspect the available evidence and
 citations.
 

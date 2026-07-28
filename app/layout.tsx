@@ -15,18 +15,18 @@ export async function generateMetadata(): Promise<Metadata> {
   const imageUrl = `${protocol}://${host}/og.png`;
 
   return {
-    title: "Chronicle Atlas — Civilizations, 0–1000 CE",
-    description: "Explore the rise, reach, and disappearance of civilizations across the first millennium.",
+    title: "Chronicle Atlas — Civilizations, 0–1500 CE",
+    description: "Explore the rise, reach, and disappearance of civilizations from the beginning of the Common Era through 1500 CE.",
     icons: { icon: "/favicon.svg", shortcut: "/favicon.svg" },
     openGraph: {
       title: "Chronicle Atlas",
-      description: "Civilizations · 0–1000 CE",
+      description: "Civilizations · 0–1500 CE",
       images: [{ url: imageUrl, width: 1536, height: 1024, alt: "Chronicle Atlas historical world map" }],
     },
     twitter: {
       card: "summary_large_image",
       title: "Chronicle Atlas",
-      description: "Civilizations · 0–1000 CE",
+      description: "Civilizations · 0–1500 CE",
       images: [imageUrl],
     },
   };

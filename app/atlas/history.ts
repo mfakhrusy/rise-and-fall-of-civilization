@@ -31,6 +31,22 @@ const REFERENCE_TITLES: Record<string, string> = {
   Xixia: "Western Xia",
   "Expansionist Kingdom of Merina": "Merina Kingdom",
   Mascat: "Muscat",
+  Maskat: "Muscat",
+  "Caloosahatchee cultureure": "Caloosahatchee culture",
+  "Eastern North Amercian hunter-gatherers": "Eastern Woodlands",
+  "North American Pacifi foraging, hunting and fishing peoples": "Indigenous peoples of the Pacific Northwest Coast",
+  "Plateau fichers and hunter gatherers": "Indigenous peoples of the Northwest Plateau",
+  "Kwarizm-Shah": "Khwarazmian Empire",
+  "Mamluke Sultanate": "Mamluk Sultanate",
+  "Khoiasan": "Khoisan",
+  "Scottland": "Scotland",
+  "Cherookee": "Cherokee",
+  "Tlinoit": "Tlingit",
+  "Rajastan": "Rajasthan",
+  "Emirate of the White Sheep Turks": "Aq Qoyunlu",
+  "Ming Chinese Empire": "Ming dynasty",
+  "Congo": "Kingdom of Kongo",
+  "Mwenemutapa": "Kingdom of Mutapa",
 };
 
 export async function fetchWikidataBrief(

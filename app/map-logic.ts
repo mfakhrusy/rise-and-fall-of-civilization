@@ -18,7 +18,7 @@ export type LabelCandidate = {
 };
 
 export const ATLAS_YEAR_MIN = 0;
-export const ATLAS_YEAR_MAX = 1000;
+export const ATLAS_YEAR_MAX = 1500;
 export const ATLAS_YEAR_STEP = 10;
 const WHEEL_LINE_HEIGHT = 16;
 const WHEEL_DELTA_LIMIT = 220;

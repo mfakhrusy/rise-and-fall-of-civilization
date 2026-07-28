@@ -12,6 +12,8 @@
     "test": "npm run build && node --test tests/*.test.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "data:polish": "node scripts/build-polished-history.mjs",
+    "data:index": "node scripts/build-history-index.mjs",
+    "data:rebuild": "npm run data:polish && npm run data:index",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

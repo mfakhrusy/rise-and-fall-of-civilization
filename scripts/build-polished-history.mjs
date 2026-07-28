@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import polygonClipping from "polygon-clipping";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const YEARS = Array.from({ length: 11 }, (_, index) => index * 100);
+const YEARS = Array.from({ length: 16 }, (_, index) => index * 100);
 const INPUT_DIR = path.join(PROJECT_ROOT, "public/data");
 const OUTPUT_DIR = path.join(INPUT_DIR, "polished");
 // 0.005° is sub-pixel at the app's 20× maximum zoom while substantially

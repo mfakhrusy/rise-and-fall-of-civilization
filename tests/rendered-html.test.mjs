@@ -41,7 +41,7 @@ test("server-renders Chronicle Atlas as the primary interface", async () => {
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
-  assert.match(html, /<title>Chronicle Atlas — Civilizations, 0–1000 CE<\/title>/i);
+  assert.match(html, /<title>Chronicle Atlas — Civilizations, 0–1500 CE<\/title>/i);
   assert.match(html, /Chronicle Atlas/);
   assert.match(html, /aria-label="Map layers"/);
   assert.match(html, /Approximate historical boundaries/);

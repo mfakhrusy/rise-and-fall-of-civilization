@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { HISTORICAL_CITIES } from "../app/cities.ts";
 
-const YEARS = Array.from({ length: 11 }, (_, index) => index * 100);
+const YEARS = Array.from({ length: 16 }, (_, index) => index * 100);
 
 const recordedIdentity = (feature) =>
   feature.properties?.PARTOF ??
@@ -76,9 +76,25 @@ test("city markers have unique IDs, coherent display ranges, and direct sources"
     const [longitude, latitude] = city.coordinates;
     assert.ok(Number.isFinite(longitude) && longitude >= -180 && longitude <= 180);
     assert.ok(Number.isFinite(latitude) && latitude >= -90 && latitude <= 90);
-    assert.ok(city.from >= 0 && city.from <= city.to && city.to <= 1000);
+    assert.ok(city.from >= 0 && city.from <= city.to && city.to <= 1500);
     assert.match(city.source.url, /^https:\/\//);
     assert.ok(city.summary.length >= 40);
+  }
+});
+
+test("history index covers every century through the public timeline endpoint", async () => {
+  const historyIndex = JSON.parse(
+    await readFile(new URL("../public/data/index.json", import.meta.url), "utf8"),
+  );
+  assert.deepEqual(historyIndex.years, YEARS);
+  assert.ok(
+    Object.values(historyIndex.civilizations).some((years) => years.includes(1500)),
+    "at least one indexed civilization must be available at the 1500 endpoint",
+  );
+  for (const years of Object.values(historyIndex.civilizations)) {
+    assert.ok(years.length > 0);
+    assert.ok(years.every((year) => YEARS.includes(year)));
+    assert.deepEqual(years, [...years].sort((a, b) => a - b));
   }
 });
 

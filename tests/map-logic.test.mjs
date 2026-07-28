@@ -17,7 +17,8 @@ test("normalizes URL years to the supported decade timeline", () => {
   assert.equal(yearFromUrl("not-a-year"), null);
   assert.equal(yearFromUrl("-20"), 0);
   assert.equal(yearFromUrl("814"), 810);
-  assert.equal(yearFromUrl("1200"), 1000);
+  assert.equal(yearFromUrl("1200"), 1200);
+  assert.equal(yearFromUrl("1600"), 1500);
 });
 
 test("uses the latest source snapshot at or before the selected year", () => {
@@ -26,6 +27,8 @@ test("uses the latest source snapshot at or before the selected year", () => {
   assert.equal(snapshotForYear(100), 100);
   assert.equal(snapshotForYear(899), 800);
   assert.equal(snapshotForYear(1000), 1000);
+  assert.equal(snapshotForYear(1499), 1400);
+  assert.equal(snapshotForYear(1500), 1500);
 });
 
 test("accounts for horizontal and vertical SVG letterboxing", () => {

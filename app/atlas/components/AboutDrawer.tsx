@@ -28,7 +28,7 @@ export function AboutDrawer({ isClosing, onClose }: Props) {
           <div>
             <h3>How to read the map</h3>
             <p>
-              Choose any year from 0–1000 CE. Status updates immediately, while
+              Choose any year from 0–1500 CE. Status updates immediately, while
               the colored geometry uses the latest available century snapshot
               at or before that year. Scroll or use +/− to zoom, drag to pan,
               then click a region or city to inspect it. Terrain, civilization
@@ -127,4 +127,3 @@ export function AboutDrawer({ isClosing, onClose }: Props) {
     </div>
   );
 }
-
