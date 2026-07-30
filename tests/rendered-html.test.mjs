@@ -318,6 +318,42 @@ test("pans through a composited translation and commits the vector view once", a
   assert.match(css, /svg:is\(\.is-zooming, \.is-panning\) \.civilization-labels/);
 });
 
+test("resizes the sidebar at most once per frame without rerendering the atlas", async () => {
+  const [page, css] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+  const resizeImplementation = page.slice(
+    page.indexOf("const queueSidebarWidth"),
+    page.indexOf("const toggleSidebarWidth"),
+  );
+  const pointerImplementation = page.slice(
+    page.indexOf('className="sidebar-resizer"'),
+    page.indexOf("<CivilizationInspector"),
+  );
+
+  assert.match(resizeImplementation, /window\.requestAnimationFrame/);
+  assert.match(
+    resizeImplementation,
+    /style\.setProperty\(\s*"--sidebar-width"/,
+  );
+  assert.match(resizeImplementation, /setSidebarWidth\(nextWidth\)/);
+  assert.doesNotMatch(
+    resizeImplementation.slice(
+      0,
+      resizeImplementation.indexOf("const flushSidebarWidth"),
+    ),
+    /setSidebarWidth\(/,
+  );
+  assert.match(pointerImplementation, /queueSidebarWidth\(/);
+  assert.match(pointerImplementation, /flushSidebarWidth\(\)/);
+  assert.doesNotMatch(pointerImplementation, /onPointerMove[\s\S]*setSidebarWidth\(/);
+  assert.match(
+    css,
+    /\.atlas-grid\.is-resizing \.map-stage svg[\s\S]*shape-rendering: optimizeSpeed/,
+  );
+});
+
 test("keeps the map interface polished and keyboard-readable", async () => {
   const [atlas, css, layout] = await Promise.all([
     readAtlasUi(),

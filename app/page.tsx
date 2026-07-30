@@ -85,6 +85,7 @@ export default function Home() {
     point: [number, number];
   } | null>(null);
   const cache = useRef(new Map<number, HistoryCollection>());
+  const atlasGridRef = useRef<HTMLElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const mapContentRef = useRef<SVGGElement | null>(null);
   // React state is intentionally not the source of truth during an active
@@ -115,6 +116,14 @@ export default function Home() {
   // the current visual view before switching strategies.
   const zoomRenderMode = useRef<ZoomRenderMode | null>(null);
   const sidebarResizeStart = useRef<{ clientX: number; width: number } | null>(null);
+  // Sidebar dragging follows the same two-phase model as map pan and zoom:
+  // imperative visual updates during the high-frequency gesture, followed by
+  // one declarative React commit. Re-rendering Home for every pointer event
+  // would revisit hundreds of SVG paths, labels, terrain tiles, and inspector
+  // rows even though only the grid track width changed.
+  const sidebarWidthRef = useRef(SIDEBAR_DEFAULT);
+  const pendingSidebarWidth = useRef<number | null>(null);
+  const sidebarResizeFrame = useRef<number | null>(null);
   const infoCloseTimer = useRef<number | null>(null);
   const didPan = useRef(false);
   const snapshot = snapshotForYear(year);
@@ -125,12 +134,19 @@ export default function Home() {
     if (panFrame.current !== null) window.cancelAnimationFrame(panFrame.current);
     if (zoomFrame.current !== null) window.cancelAnimationFrame(zoomFrame.current);
     if (zoomCommitTimer.current !== null) window.clearTimeout(zoomCommitTimer.current);
+    if (sidebarResizeFrame.current !== null) {
+      window.cancelAnimationFrame(sidebarResizeFrame.current);
+    }
     if (infoCloseTimer.current !== null) window.clearTimeout(infoCloseTimer.current);
   }, []);
 
   useEffect(() => {
     mapViewRef.current = mapView;
   }, [mapView]);
+
+  useEffect(() => {
+    sidebarWidthRef.current = sidebarWidth;
+  }, [sidebarWidth]);
 
   useEffect(() => {
     const savedYear = yearFromUrl(new URLSearchParams(window.location.search).get("year"));
@@ -740,6 +756,44 @@ export default function Home() {
     return Math.max(SIDEBAR_MIN, Math.min(maximum, width));
   }, []);
 
+  const queueSidebarWidth = useCallback((width: number) => {
+    pendingSidebarWidth.current = width;
+    if (sidebarResizeFrame.current !== null) return;
+
+    // Pointer devices can report substantially faster than the display can
+    // paint. Coalescing those reports avoids redundant layout passes while
+    // still tracking the pointer once per visible frame.
+    sidebarResizeFrame.current = window.requestAnimationFrame(() => {
+      const nextWidth = pendingSidebarWidth.current;
+      if (nextWidth !== null) {
+        atlasGridRef.current?.style.setProperty(
+          "--sidebar-width",
+          `${nextWidth}px`,
+        );
+        sidebarWidthRef.current = nextWidth;
+      }
+      sidebarResizeFrame.current = null;
+    });
+  }, []);
+
+  const flushSidebarWidth = useCallback(() => {
+    if (sidebarResizeFrame.current !== null) {
+      window.cancelAnimationFrame(sidebarResizeFrame.current);
+    }
+    const nextWidth = pendingSidebarWidth.current ?? sidebarWidthRef.current;
+    atlasGridRef.current?.style.setProperty(
+      "--sidebar-width",
+      `${nextWidth}px`,
+    );
+    sidebarWidthRef.current = nextWidth;
+    pendingSidebarWidth.current = null;
+    sidebarResizeFrame.current = null;
+    // This is the gesture's only React update for the width. It refreshes ARIA
+    // state, the Widen/Reset label, and persisted preferences after the visual
+    // drag is already at the exact same position, preventing a release jump.
+    setSidebarWidth(nextWidth);
+  }, []);
+
   const toggleSidebarWidth = useCallback(() => {
     setSidebarWidth((current) => constrainSidebarWidth(current > 440 ? SIDEBAR_DEFAULT : 560));
   }, [constrainSidebarWidth]);
@@ -812,6 +866,7 @@ export default function Home() {
   return (
     <main className="atlas-shell">
       <section
+        ref={atlasGridRef}
         className={`atlas-grid ${isResizingSidebar ? "is-resizing" : ""}`}
         id="map"
         style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
@@ -1009,22 +1064,31 @@ export default function Home() {
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             event.currentTarget.setPointerCapture(event.pointerId);
-            sidebarResizeStart.current = { clientX: event.clientX, width: sidebarWidth };
+            sidebarResizeStart.current = {
+              clientX: event.clientX,
+              width: sidebarWidthRef.current,
+            };
             setIsResizingSidebar(true);
           }}
           onPointerMove={(event) => {
             const start = sidebarResizeStart.current;
             if (!start) return;
-            setSidebarWidth(constrainSidebarWidth(start.width - (event.clientX - start.clientX)));
+            queueSidebarWidth(
+              constrainSidebarWidth(
+                start.width - (event.clientX - start.clientX),
+              ),
+            );
           }}
           onPointerUp={(event) => {
             if (event.currentTarget.hasPointerCapture(event.pointerId)) {
               event.currentTarget.releasePointerCapture(event.pointerId);
             }
+            flushSidebarWidth();
             sidebarResizeStart.current = null;
             setIsResizingSidebar(false);
           }}
           onPointerCancel={() => {
+            flushSidebarWidth();
             sidebarResizeStart.current = null;
             setIsResizingSidebar(false);
           }}

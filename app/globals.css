@@ -34,6 +34,13 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 
 .atlas-grid { width: 100%; height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) 8px var(--sidebar-width, 360px); background: var(--paper); }
 .atlas-grid.is-resizing, .atlas-grid.is-resizing * { cursor: col-resize !important; user-select: none !important; }
+.atlas-grid.is-resizing .map-stage svg {
+  /* Width changes still require layout—the map and territories must genuinely
+     become smaller—but fast shape rendering avoids spending drag frames on
+     sub-pixel SVG antialiasing that returns immediately after pointer release. */
+  shape-rendering: optimizeSpeed;
+  pointer-events: none;
+}
 .map-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .sidebar-resizer { position: relative; z-index: 8; display: grid; place-items: center; border-inline: 1px solid transparent; background: rgba(24,32,31,.035); cursor: col-resize; touch-action: none; outline: none; }
 .sidebar-resizer::before { content: ""; position: absolute; inset: 0 -3px; }
